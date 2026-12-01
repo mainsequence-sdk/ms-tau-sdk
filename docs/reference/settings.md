@@ -113,10 +113,10 @@ Without it, as in local mode, a direct Message has no platform limit and ends on
 | `MAINSEQUENCE_CLI` | Optional path to the Main Sequence CLI that local mode asks for an access token. |
 | `MAINSEQUENCE_ACCESS_TOKEN` | User access JWT handed to the process by a launcher or CI. Alternative to the CLI session. |
 | `MAINSEQUENCE_REFRESH_TOKEN` | User refresh JWT of that pair, used through the public refresh endpoint. |
-| `TAU_LOCAL_PROVIDER` | Required exact provider selection; contains no secret. |
-| `TAU_LOCAL_MODEL` | Required exact model selection; contains no secret. |
-| `TAU_LOCAL_THINKING` | Optional Tau thinking level. |
-| `TAU_LOCAL_CUSTOM_ID` | Optional configured credential name for the selected built-in provider; default unset. It must identify one accessible record in the selected Environment. Custom endpoints use their provider identifier instead. |
+| `TAU_LOCAL_PROVIDER` | Optional exact provider a new session starts on; contains no secret. Set it with `TAU_LOCAL_MODEL` or not at all. Unset, a session runs only once a model is selected for it with `PUT /api/chat/session-model`. |
+| `TAU_LOCAL_MODEL` | Optional exact model a new session starts on; contains no secret. Set it with `TAU_LOCAL_PROVIDER` or not at all. |
+| `TAU_LOCAL_THINKING` | Optional Tau thinking level of that model. Needs `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`. |
+| `TAU_LOCAL_CUSTOM_ID` | Optional configured credential name for that model's built-in provider; default unset. Needs `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`. It must identify one accessible record in the selected Environment. Custom endpoints use their provider identifier instead. |
 | `TAU_LOCAL_ORGANIZATION_ENVIRONMENT_UID` | Optional Environment UID for local provider selection; default unset. Set it when the platform cannot select an accessible active or sole Environment. |
 | `TAU_LOCAL_STATE_ROOT` | Local state root; defaults to `~/.tau/mainsequence`. |
 | `TAU_LOCAL_MCP_APPLICATIONS` | Optional. The developer's own applications whose MCP the Agent uses, by name, at loopback origins. See [local applications](#local-applications). |

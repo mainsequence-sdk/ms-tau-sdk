@@ -52,6 +52,11 @@ is Main Sequence's only while no custom hydrate endpoint is configured: a FastAP
 local mode only, the developer's own service on a loopback address. With one, local readiness
 hydrates nothing and every local hydration names the local session it is for.
 
+Amended: 2026-12-01 — `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` are optional as a pair. They name
+the model a new local session starts on. Without them, a session runs only once a model is selected
+for it with `PUT /api/chat/session-model`, and readiness hydrates nothing. The SDK still guesses no
+model.
+
 Amends, when accepted:
 
 - [ADR 0002: Runtime and protocol contracts](./0002-runtime-and-protocol-contracts.md); and
@@ -123,17 +128,20 @@ TAU_LOCAL_THINKING=high
 There is no second alias and no separate local-mode manifest. `false` remains the default. Managed
 execution retains its current behavior.
 
-`TAU_LOCAL_MODE` is the only mode selector. Local execution additionally requires one explicit
-provider and model; thinking level is optional. These values select execution but contain no
-credentials. The developer must already be authenticated through the normal Main Sequence login
+`TAU_LOCAL_MODE` is the only mode selector. `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` name the
+model a new local session starts on, and `TAU_LOCAL_THINKING` its optional thinking level. These
+values select execution but contain no credentials. The developer must already be authenticated through the normal Main Sequence login
 flow, just as other local Main Sequence project operations require authentication. This process
 obtains the resulting access token from the token command of a Main Sequence CLI on the machine,
 or receives the JWT pair through environment variables. The Main Sequence Python package is not a
 runtime dependency of `ms-tau-sdk`.
 
-The SDK fails startup when local mode is enabled and either `TAU_LOCAL_PROVIDER` or
-`TAU_LOCAL_MODEL` is absent or blank. It does not guess a model, consult an Agent Card, or fall back
-to a hidden user default.
+Since the 2026-12-01 amendment the pair is optional, but not separable. The SDK fails startup when
+local mode is enabled and only one of `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` is set, or when
+`TAU_LOCAL_THINKING` or `TAU_LOCAL_CUSTOM_ID` is set without them. Without the pair a new session
+has no model: its turns fail, with an error that names `PUT /api/chat/session-model`, until a model
+is selected for it. The SDK does not guess a model, consult an Agent Card, or fall back to a
+hidden user default.
 
 `MAINSEQUENCE_TAU_STARTUP_DEPENDENCIES_ENABLED=false` is not local mode. That setting only changes
 startup timing and must not be reused to select persistence or identity semantics.
@@ -224,7 +232,8 @@ principal.
 
 ### 3. Make selection explicit and keep provider authorization Main Sequence-owned
 
-Local mode reads the exact provider, model, and optional thinking level from its local execution
+Local mode reads the exact provider, model, and optional thinking level from the session's
+selection: the one made for it with `PUT /api/chat/session-model`, else its local execution
 settings. It requests a credential for that exact provider/model pair from Main Sequence. Main
 Sequence validates the selection against its provider catalog, product policy, authenticated-user
 ownership, credential state, and provider-control contract before returning any credential.
@@ -362,7 +371,7 @@ Managed mode keeps the existing strict contract: `sessionUid` is required and mu
 existing backend AgentSession. No implicit backend session creation is added.
 
 The local session obtains its initial provider/model/thinking selection from the explicit local
-execution settings. Non-secret effective selection metadata is persisted locally so
+execution settings, or, without them, from the first selection made for it. Non-secret effective selection metadata is persisted locally so
 `/api/chat/session-model` and restart recovery remain deterministic. If the process restarts with a
 different provider or model for an existing local session, loading fails with an explicit selection
 conflict; it does not silently change the session's model. Every provider construction and

@@ -774,10 +774,27 @@ class TauSDKSettings(BaseSettings):
                 if tokens
                 else []
             )
-            if not self.local_provider:
-                missing.append("TAU_LOCAL_PROVIDER")
-            if not self.local_model:
+            # The provider and model are the model a new session starts on, and are optional as a
+            # pair: without them each session runs only once a model is selected for it. Thinking
+            # and the credential name qualify that model, so they need it.
+            if self.local_provider and not self.local_model:
                 missing.append("TAU_LOCAL_MODEL")
+            elif self.local_model and not self.local_provider:
+                missing.append("TAU_LOCAL_PROVIDER")
+            elif not self.local_provider:
+                qualifiers = [
+                    name
+                    for name, value in (
+                        ("TAU_LOCAL_THINKING", self.local_thinking),
+                        ("TAU_LOCAL_CUSTOM_ID", self.local_custom_id),
+                    )
+                    if value
+                ]
+                if qualifiers:
+                    raise ConfigurationError(
+                        "Local mode settings that need TAU_LOCAL_PROVIDER and TAU_LOCAL_MODEL: "
+                        + ", ".join(qualifiers)
+                    )
             if missing:
                 raise ConfigurationError("Missing local mode settings: " + ", ".join(missing))
             if not tokens:

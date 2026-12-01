@@ -164,7 +164,10 @@ export TAU_LOCAL_ORGANIZATION_ENVIRONMENT_UID="<your-environment-uid>"
 ```
 
 Replace the Environment placeholder before running the commands. Both settings are optional.
-Without an Environment, the platform uses an accessible active Environment or the sole accessible
+`TAU_LOCAL_CUSTOM_ID` names the credential of the model a new session starts on, so it needs
+`TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, and local mode refuses to start with it alone. A model
+selected for a session with `PUT /api/chat/session-model` names its credential in that request's
+`customId` instead. Without an Environment, the platform uses an accessible active Environment or the sole accessible
 one; if neither is unambiguous, select one explicitly. Without a credential name, a new session
 prefers your original owned credential, then the oldest record you hold a policy on; for an
 Organization admin, the first record anyone added in that Environment. An explicit name selects

@@ -29,7 +29,7 @@ from ms_tau_sdk.runtime.manager import SessionRuntimeManager
 from ms_tau_sdk.settings import TauSDKSettings
 
 
-def _local_settings(tmp_path) -> TauSDKSettings:
+def _local_settings(tmp_path, **overrides) -> TauSDKSettings:
     return TauSDKSettings(
         _env_file=None,
         workspace=tmp_path,
@@ -40,9 +40,12 @@ def _local_settings(tmp_path) -> TauSDKSettings:
         local_mode=True,
         access_token="mainsequence-access-token",
         refresh_token="mainsequence-refresh-token",
-        local_provider="openai",
-        local_model="gpt-5.4",
-        startup_dependencies_enabled=False,
+        **{
+            "local_provider": "openai",
+            "local_model": "gpt-5.4",
+            "startup_dependencies_enabled": False,
+            **overrides,
+        },
     )
 
 
@@ -291,6 +294,52 @@ async def test_a_new_chat_reports_the_configured_model_and_starts_on_a_chosen_on
     assert first.headers["X-Agent-Session-Uid"] == uid
     assert "Chosen model" in first.text
     assert fake_providers["gpt-5.4"].calls == []
+
+
+@pytest.mark.asyncio
+async def test_without_a_configured_model_a_session_runs_once_one_is_chosen(
+    asgi_client, monkeypatch, tmp_path
+):
+    settings = _local_settings(
+        tmp_path, local_provider=None, local_model=None, startup_dependencies_enabled=True
+    )
+    fake_providers = {"gpt-5.5": FakeProvider([_turn("gpt-5.5", "Chosen model")])}
+    app, runtime = _local_app(settings, fake_providers, monkeypatch)
+    hydrate = runtime.backend._services.hydrate_local_provider_credential
+    runtime.backend._services.auth.prefetch = AsyncMock()
+
+    async with asgi_client(app, lifespan=True) as http:
+        health = await http.get("/health")
+        unselected = await http.get("/api/chat/session-model", params={"sessionUid": "new-chat"})
+        refused = await http.post("/api/chat", json={"sessionUid": "new-chat", "message": "One"})
+        refused_a2a = await http.post(
+            "/api/a2a/v1/message:send",
+            json={
+                "message": {
+                    "messageId": "unselected-message",
+                    "contextId": "unselected-a2a",
+                    "parts": [{"text": "Answer over A2A."}],
+                }
+            },
+        )
+        hydrated_before_selection = hydrate.await_count
+        chosen = await http.put(
+            "/api/chat/session-model",
+            json={"sessionUid": "new-chat", "provider": "openai", "model": "gpt-5.5"},
+        )
+        answered = await http.post("/api/chat", json={"sessionUid": "new-chat", "message": "Two"})
+
+    assert health.json()["startup_ready"] is True
+    assert health.json()["provider_control_ready"] is None
+    assert unselected.json()["model"] == {"provider": None, "model": None, "thinkingLevel": None}
+    assert "No model is selected for this session" in refused.text
+    assert refused_a2a.status_code == 409, refused_a2a.text
+    assert "No model is selected for this session" in refused_a2a.text
+    assert hydrated_before_selection == 0
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["model"]["model"] == "gpt-5.5"
+    assert "Chosen model" in answered.text
+    assert [call[0] for call in fake_providers["gpt-5.5"].calls] == ["gpt-5.5"]
 
 
 @pytest.mark.asyncio

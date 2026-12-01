@@ -1392,6 +1392,29 @@ async def test_named_local_selection_retains_uid_and_environment_across_resume(t
 
 
 @pytest.mark.asyncio
+async def test_without_a_configured_model_a_session_loads_and_refreshes_its_selection(tmp_path):
+    settings = _settings(tmp_path)
+    settings.local_provider = settings.local_model = settings.local_thinking = None
+    services = _services(_evidence())
+    backend = LocalDevelopmentBackend(settings, services)
+    session_uid = settings.local_session_uid(None)
+
+    assert await backend.prefetch_provider() is False
+    with pytest.raises(BackendConflictError, match="No model is selected for this session"):
+        await backend.bootstrap_tau_runtime(session_uid, _bootstrap("holder-1"))
+    await backend.select_session_model(
+        session_uid, provider="openai", model="gpt-5.4", thinking_level=None, holder_id="holder-1"
+    )
+    await backend.bootstrap_tau_runtime(session_uid, _bootstrap("holder-1"))
+    await backend.hydrate_provider_credential(
+        "openai", model="gpt-5.4", session_uid=session_uid, holder_id="holder-1"
+    )
+
+    assert services.hydrate_local_provider_credential.await_count == 2
+    await backend.aclose()
+
+
+@pytest.mark.asyncio
 async def test_selecting_the_model_of_an_unloaded_session_hydrates_nothing(tmp_path):
     settings = _settings(tmp_path)
     evidence = _evidence()

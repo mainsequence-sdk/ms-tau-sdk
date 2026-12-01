@@ -21,9 +21,10 @@ mainsequence login   # once; the session is kept by the CLI, not in .env
 
 export MAINSEQUENCE_AUTH_MODE=jwt
 export TAU_LOCAL_MODE=true
+# Optional, the model a new session starts on; set both or neither:
 export TAU_LOCAL_PROVIDER="<provider>"
 export TAU_LOCAL_MODEL="<model>"
-# Optional:
+# Optional, with them:
 export TAU_LOCAL_THINKING="<thinking-level>"
 
 uv run ms-tau
@@ -48,9 +49,10 @@ Never place JWTs or provider credentials in source control, `.tau`, copied skill
 or debugging artifacts. Do not run `mainsequence auth token` to read its output: it prints the
 access token. The user JWT is sent only to Main Sequence and to the local applications named in
 `TAU_LOCAL_MCP_APPLICATIONS` (below). Main Sequence validates the
-explicit `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, returns provider-control evidence, and hydrates
-the provider credential used for inference. Provider secrets are neither environment settings nor
-local state.
+session's provider and model, returns provider-control evidence, and hydrates the provider
+credential used for inference. Without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, select a model
+for each session with `PUT /api/chat/session-model` before its first turn. Provider secrets are
+neither environment settings nor local state.
 
 An application that keeps its own people's model credentials can hydrate them instead: set
 `TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID` to its release (a hosted Agent declares it in its
@@ -266,6 +268,9 @@ Check the process in this order:
 1. `GET /health` reports `mode: local`, safe composition diagnostics, and
    `mainsequence_auth_source`: `cli`, `environment`, or `env_file`.
 2. `GET /ready` confirms user authentication, provider control, local storage, and MCP readiness.
+   Without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` there is no model to prove at readiness:
+   `/health` reports `provider_control_ready: null`, and each session hydrates the model selected
+   for it.
 3. `GET /version` reports the expected installed SDK release.
 4. A chat request without `sessionUid` returns an effective identifier in
    `X-Agent-Session-Uid`; reuse it to resume the conversation.
@@ -278,6 +283,11 @@ Check the process in this order:
 ## Classify failures
 
 - Startup setting failure: inspect the exact missing or conflicting environment variable.
+  `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` go together or not at all, and `TAU_LOCAL_THINKING`
+  and `TAU_LOCAL_CUSTOM_ID` need them.
+- "No model is selected for this session": the session has no model, because the pair is unset
+  and none was selected for it. Select one with `PUT /api/chat/session-model`, or set the pair for
+  new sessions to start on; do not pick a model the user did not ask for.
 - Authentication failure: read the error, which names its remedy. The user runs
   `mainsequence login`, upgrades a Main Sequence CLI that is too old for `auth token`, sets
   `MAINSEQUENCE_CLI`, or provides the JWT pair. With an exported pair, export a fresh one. Do not

@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.0.8 — 2026-12-01
+
+- **Local mode starts without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`.** Since a session's model
+  can be selected with `PUT /api/chat/session-model`, the pair only names the model a new session
+  starts on, but startup still refused to run without it. An application that selects the model
+  of every session had to configure one it never used. The pair is now optional (ADR 0005, amended
+  2026-12-01):
+  - Without it, readiness hydrates nothing and `/health` reports `provider_control_ready: null`.
+    `GET /api/chat/session-model` for a new session reports a `null` provider and model. A turn on
+    a session with no model selected fails with "No model is selected for this session": a chat
+    stream ends with that error, and a direct A2A Message is answered `409 backend_conflict`.
+    Selecting a model makes the session run.
+  - Half a pair still stops startup, and so do `TAU_LOCAL_THINKING` and `TAU_LOCAL_CUSTOM_ID`
+    without the pair, since they qualify the model it names.
+  - A session's credential refresh no longer reads the configured model, which it never used.
+  - Tau Board shows "No model selected" instead of `null / null`.
+
+  **Not changed:** with the pair set, nothing changes. Hosted Agents are unaffected.
+
+  Tested with chat and A2A turns against a stand-in platform and provider.
+
 ## 3.0.7 — 2026-11-27
 
 - **An application call right after a redeploy waits instead of failing.** For a few seconds

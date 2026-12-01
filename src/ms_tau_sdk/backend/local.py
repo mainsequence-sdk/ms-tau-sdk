@@ -517,7 +517,11 @@ class LocalDevelopmentBackend(MainSequenceClient):
         provider = self.settings.local_provider
         model = self.settings.local_model
         if not provider or not model:
-            raise BackendConflictError("Local provider/model selection is not configured")
+            raise BackendConflictError(
+                "No model is selected for this session. Select one with "
+                "PUT /api/chat/session-model, or set TAU_LOCAL_PROVIDER and TAU_LOCAL_MODEL "
+                "for new sessions to start on."
+            )
         return provider, model, self.settings.local_thinking
 
     def _runtime_config_sha256(self, selection: tuple[str, str, str | None] | None = None) -> str:
@@ -600,17 +604,22 @@ class LocalDevelopmentBackend(MainSequenceClient):
             raise BackendConflictError(f"{source} changed the local session Environment")
         return evidence
 
-    async def prefetch_provider(self) -> None:
+    async def prefetch_provider(self) -> bool:
         """Prove local provider authorization during readiness without creating a session.
 
         A custom hydrate endpoint answers only for a session, and there is none at readiness, so
         nothing is hydrated: each session hydrates from the endpoint when it loads or changes
-        model, before its first turn.
+        model, before its first turn. Without TAU_LOCAL_PROVIDER and TAU_LOCAL_MODEL there is no
+        model to prove, and each session hydrates the model selected for it. Returns whether a
+        credential was hydrated.
         """
 
         if self._hydrates_from_custom_endpoint:
-            return
+            return False
+        if not self.settings.local_provider or not self.settings.local_model:
+            return False
         await self._hydrate_evidence(holder_id=f"local-startup-{self.settings.workspace_digest}")
+        return True
 
     @staticmethod
     def _credential_envelope(evidence: ProviderExecutionEvidence) -> dict[str, Any]:
@@ -664,10 +673,12 @@ class LocalDevelopmentBackend(MainSequenceClient):
         custom_id: str | None = None,
     ) -> ProviderExecutionEvidence:
         del agent_uid
-        selected_provider, selected_model, selected_thinking = self._selection()
         credential_uid = None
         environment_uid = None
-        if session_uid is not None:
+        if session_uid is None:
+            selected_provider, selected_model, selected_thinking = self._selection()
+        else:
+            # A session refreshes on its own selection, whatever new sessions start on.
             session = await self.get_session(session_uid)
             selected_provider = session.active_provider or ""
             selected_model = session.active_model or ""
