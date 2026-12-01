@@ -652,7 +652,7 @@ platform probes use the launcher's endpoint.
 | --- | --- |
 | Health, readiness, version | Supported; reports local mode and dependency readiness. |
 | Chat stream | Supported; `sessionUid` may be omitted. The turn is recorded as a chat session and runs to its durable end if the client disconnects. |
-| Session model and cancellation | Supported. Before a session's first turn, the session model read reports the configured `TAU_LOCAL_PROVIDER`, `TAU_LOCAL_MODEL`, and `TAU_LOCAL_THINKING`, and a model selected then is used by the first turn. |
+| Session model and cancellation | Supported. Before a session's first turn, the session model read reports the configured `TAU_LOCAL_PROVIDER`, `TAU_LOCAL_MODEL`, and `TAU_LOCAL_THINKING`, or `null` provider and model when they are unset, and a model selected then is used by the first turn. A session with no model fails its turns with "No model is selected for this session" until one is selected. |
 | Mock chat | Supported. |
 | Chat session list/history | Supported through `/api/local/v1/chat-sessions`; history uses the platform's projected-history shape, with text, reasoning, tool calls, and the running turn in `inProgressMessage`, for the authenticated process principal's sessions only. |
 | Local Agent identity | Supported through `/api/local/v1/agent`, from the workspace's `.agents/agent_card.json`. |
@@ -772,7 +772,9 @@ value, and it is `null` in managed mode.
 for the platform, `release` for a custom hydrate release, or `local_address` for a local hydrate
 address ([custom hydrate endpoints](./settings.md#custom-provider-credential-hydrate-endpoints)).
 With a custom endpoint, local readiness hydrates nothing and `provider_control_ready` is `null`;
-each session hydrates from the endpoint before its first turn.
+each session hydrates from the endpoint before its first turn. The same holds without
+`TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`: there is no model to prove, and each session hydrates
+the model selected for it.
 
 ## Failures
 

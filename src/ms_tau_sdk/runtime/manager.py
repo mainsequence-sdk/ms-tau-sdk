@@ -335,13 +335,11 @@ class SessionRuntimeManager:
             self._auth_ready = True
             prefetch_provider = getattr(self.backend, "prefetch_provider", None)
             if prefetch_provider is not None:
-                # With a custom hydrate endpoint there is no session to hydrate for at readiness:
-                # the process is ready without a provider credential, and each session hydrates
-                # from the endpoint before its first turn (ADR 0027, amended 2026-11-10).
-                await prefetch_provider()
-                self._provider_control_ready = (
-                    self.settings.provider_credential_source == "mainsequence"
-                )
+                # With a custom hydrate endpoint there is no session to hydrate for at readiness,
+                # and without a configured model there is nothing to hydrate: the process is ready
+                # without a provider credential, and each session hydrates before its first turn
+                # (ADR 0027, amended 2026-11-10; ADR 0005, amended 2026-12-01).
+                self._provider_control_ready = bool(await prefetch_provider())
             if not self.settings.exclude_mainsequence_mcp:
                 await self._get_mcp_client()
         self._startup_ready = True
@@ -392,6 +390,8 @@ class SessionRuntimeManager:
                 self._provider_control_ready
                 if self.settings.local_mode
                 and self.settings.provider_credential_source == "mainsequence"
+                and self.settings.local_provider
+                and self.settings.local_model
                 else None
             ),
             "provider_credential_source": self.settings.provider_credential_source,

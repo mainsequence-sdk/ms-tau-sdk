@@ -228,7 +228,7 @@ def test_settings_reject_invalid_lease_and_logging_contracts():
         )
 
 
-def test_local_mode_requires_jwt_auth_and_explicit_selection(tmp_path):
+def test_local_mode_requires_jwt_auth_but_not_a_model(tmp_path):
     with pytest.raises(ValueError, match="MAINSEQUENCE_AUTH_MODE=jwt"):
         TauSDKSettings(
             _env_file=None,
@@ -236,6 +236,7 @@ def test_local_mode_requires_jwt_auth_and_explicit_selection(tmp_path):
             local_mode=True,
         )
 
+    # Each session then runs only once a model is selected for it.
     settings = TauSDKSettings(
         _env_file=None,
         workspace=tmp_path,
@@ -244,8 +245,7 @@ def test_local_mode_requires_jwt_auth_and_explicit_selection(tmp_path):
         access_token="access-token",
         refresh_token="refresh-token",
     )
-    with pytest.raises(ConfigurationError, match="TAU_LOCAL_PROVIDER, TAU_LOCAL_MODEL"):
-        settings.validate_runtime_auth()
+    settings.validate_runtime_auth()
 
 
 def test_local_mode_is_workspace_scoped_and_loopback_by_default(tmp_path):
@@ -519,15 +519,45 @@ def test_local_mode_with_one_token_reports_the_missing_one(
     assert settings.uses_cli_session() is False
 
 
-def test_local_mode_reports_a_missing_selection_before_the_cli(
-    machine_without_credentials, tmp_path
+@pytest.mark.parametrize(
+    ("configured", "missing"),
+    [
+        ({"local_provider": None}, "TAU_LOCAL_PROVIDER"),
+        ({"local_model": " "}, "TAU_LOCAL_MODEL"),
+    ],
+)
+def test_local_mode_reports_half_a_model_before_the_cli(
+    machine_without_credentials, tmp_path, configured, missing
 ):
-    settings = _local_settings(tmp_path, local_provider=None, local_model=None)
+    settings = _local_settings(tmp_path, **configured)
 
-    with pytest.raises(ConfigurationError) as missing:
+    with pytest.raises(ConfigurationError) as incomplete:
         settings.validate_runtime_auth()
 
-    assert str(missing.value) == "Missing local mode settings: TAU_LOCAL_PROVIDER, TAU_LOCAL_MODEL"
+    assert str(incomplete.value) == f"Missing local mode settings: {missing}"
+
+
+def test_local_mode_refuses_a_thinking_level_or_credential_name_without_a_model(
+    machine_without_credentials, tmp_path
+):
+    _executable(machine_without_credentials / "mainsequence")
+    unqualified = _local_settings(tmp_path, local_provider=None, local_model=None)
+    unqualified.validate_runtime_auth()
+
+    settings = _local_settings(
+        tmp_path,
+        local_provider=None,
+        local_model=None,
+        local_thinking="high",
+        local_custom_id="team-key",
+    )
+    with pytest.raises(ConfigurationError) as qualified:
+        settings.validate_runtime_auth()
+
+    assert str(qualified.value) == (
+        "Local mode settings that need TAU_LOCAL_PROVIDER and TAU_LOCAL_MODEL: "
+        "TAU_LOCAL_THINKING, TAU_LOCAL_CUSTOM_ID"
+    )
 
 
 def test_managed_mode_ignores_the_cli_and_the_local_token_pair(

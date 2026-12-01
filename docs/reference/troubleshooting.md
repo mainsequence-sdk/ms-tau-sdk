@@ -35,8 +35,10 @@ the token file. The `runtime.auth.exchange.completed` log event names the proof 
   the moment. A process that failed at startup must be started again; a running process exchanges
   again on its next request.
 
-In local mode, verify `MAINSEQUENCE_AUTH_MODE=jwt` and the explicit
-`TAU_LOCAL_PROVIDER`/`TAU_LOCAL_MODEL` selection. `mainsequence_auth_source` in `/health` names
+In local mode, verify `MAINSEQUENCE_AUTH_MODE=jwt`, and that `TAU_LOCAL_PROVIDER` and
+`TAU_LOCAL_MODEL` are both set or both unset. A turn refused with "No model is selected for this
+session" ran on a session that has no model: select one with `PUT /api/chat/session-model`, or set
+the pair for new sessions to start on. `mainsequence_auth_source` in `/health` names
 where the access token comes from: `cli`, `environment`, or `env_file`.
 
 With no token variable set, local mode asks the Main Sequence CLI for the token. Each failure has

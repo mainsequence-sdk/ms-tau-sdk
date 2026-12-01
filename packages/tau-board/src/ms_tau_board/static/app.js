@@ -448,7 +448,10 @@ async function verifySelection(kind, sessionUid, allowMissing = false) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(errorMessage(data, response.status));
   const effective = data.model || {};
-  $(`${kind}-effective`).textContent = `Tau confirmed ${effective.provider} / ${effective.model} / ${effective.thinkingLevel || "default"}`;
+  // Without TAU_LOCAL_PROVIDER and TAU_LOCAL_MODEL a new session has no model until one is chosen.
+  $(`${kind}-effective`).textContent = effective.provider && effective.model
+    ? `Tau confirmed ${effective.provider} / ${effective.model} / ${effective.thinkingLevel || "default"}`
+    : "No model selected";
 }
 async function applyModelSelection(kind, sessionUid) {
   const choice = desiredSelection[kind];

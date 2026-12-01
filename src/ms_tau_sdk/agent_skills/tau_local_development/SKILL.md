@@ -21,9 +21,10 @@ mainsequence login   # once; the session is kept by the CLI, not in .env
 
 export MAINSEQUENCE_AUTH_MODE=jwt
 export TAU_LOCAL_MODE=true
+# Optional, the model a new session starts on; set both or neither:
 export TAU_LOCAL_PROVIDER="<provider>"
 export TAU_LOCAL_MODEL="<model>"
-# Optional:
+# Optional, with them:
 export TAU_LOCAL_THINKING="<thinking-level>"
 
 uv run ms-tau
@@ -48,9 +49,10 @@ Never place JWTs or provider credentials in source control, `.tau`, copied skill
 or debugging artifacts. Do not run `mainsequence auth token` to read its output: it prints the
 access token. The user JWT is sent only to Main Sequence and to the local applications named in
 `TAU_LOCAL_MCP_APPLICATIONS` (below). Main Sequence validates the
-explicit `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, returns provider-control evidence, and hydrates
-the provider credential used for inference. Provider secrets are neither environment settings nor
-local state.
+session's provider and model, returns provider-control evidence, and hydrates the provider
+credential used for inference. Without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, select a model
+for each session with `PUT /api/chat/session-model` before its first turn. Provider secrets are
+neither environment settings nor local state.
 
 An application that keeps its own people's model credentials can hydrate them instead: set
 `TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID` to its release (a hosted Agent declares it in its
