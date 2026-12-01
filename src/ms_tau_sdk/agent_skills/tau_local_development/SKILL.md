@@ -268,6 +268,9 @@ Check the process in this order:
 1. `GET /health` reports `mode: local`, safe composition diagnostics, and
    `mainsequence_auth_source`: `cli`, `environment`, or `env_file`.
 2. `GET /ready` confirms user authentication, provider control, local storage, and MCP readiness.
+   Without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` there is no model to prove at readiness:
+   `/health` reports `provider_control_ready: null`, and each session hydrates the model selected
+   for it.
 3. `GET /version` reports the expected installed SDK release.
 4. A chat request without `sessionUid` returns an effective identifier in
    `X-Agent-Session-Uid`; reuse it to resume the conversation.
@@ -280,6 +283,11 @@ Check the process in this order:
 ## Classify failures
 
 - Startup setting failure: inspect the exact missing or conflicting environment variable.
+  `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` go together or not at all, and `TAU_LOCAL_THINKING`
+  and `TAU_LOCAL_CUSTOM_ID` need them.
+- "No model is selected for this session": the session has no model, because the pair is unset
+  and none was selected for it. Select one with `PUT /api/chat/session-model`, or set the pair for
+  new sessions to start on; do not pick a model the user did not ask for.
 - Authentication failure: read the error, which names its remedy. The user runs
   `mainsequence login`, upgrades a Main Sequence CLI that is too old for `auth token`, sets
   `MAINSEQUENCE_CLI`, or provides the JWT pair. With an exported pair, export a fresh one. Do not

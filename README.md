@@ -134,6 +134,10 @@ export TAU_LOCAL_MODEL=gpt-5.4
 uv run ms-tau
 ```
 
+`TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL` name the model a new session starts on; set both or
+neither. Without them, a client such as Tau Board selects a model for each session with
+`PUT /api/chat/session-model`, and a session's turns fail until one is selected.
+
 Log in once with the Main Sequence CLI. Local mode then asks that CLI for a short-lived access
 token with `mainsequence auth token --json`, and again when the token is about to expire. No token
 is exported and none is written to the project `.env`. The SDK looks for the CLI in

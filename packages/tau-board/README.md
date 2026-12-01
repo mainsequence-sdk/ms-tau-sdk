@@ -19,7 +19,9 @@ Connect view. The board accepts only local-mode Tau endpoints on loopback.
 `provider`, `model`, optional `thinking`, and optional `stateDir`. Each profile points to a Tau
 process. Chat and A2A load provider, model, and thinking options from the authenticated Main
 Sequence catalog through Tau. Choosing a different model updates the same idle local session
-before the next action; a working session must finish or be cancelled first.
+before the next action; a working session must finish or be cancelled first. When Tau runs without
+`TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`, a new session has no model: choose one before the
+first message, or the turn fails with "No model is selected for this session".
 
 The **Tasks** tab is the human Task inspector. It separates:
 
