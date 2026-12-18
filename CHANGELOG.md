@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.9 — 2026-12-18
+
+- **Agents can open tickets.** The platform's ticket tools reach a hosted Agent like every other
+  platform tool, as `mainsequence__ticket_create`, `mainsequence__ticket_get`,
+  `mainsequence__ticket_comment_create`, `mainsequence__ticket_attachment_create` and the rest. A
+  ticket is a problem written down in the Agent's Environment, for the Organization or for Main
+  Sequence support. The new guide [Tickets from an Agent](docs/guides/tickets.md) says who owns a
+  ticket the Agent opens, when its session is attached, what support sees and how files are
+  uploaded, and the Security and access guide says the same in short.
+
+  **Not changed:** no runtime code changed; the tools come from the platform's catalog.
+
 ## 3.0.8 — 2026-12-01
 
 - **Local mode starts without `TAU_LOCAL_PROVIDER` and `TAU_LOCAL_MODEL`.** Since a session's model
