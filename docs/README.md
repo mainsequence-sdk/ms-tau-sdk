@@ -8,6 +8,7 @@ Start with the [quickstart](./getting-started/quickstart.md), then use the focus
 - [Tau project configuration and extensions](./guides/project-configuration.md)
 - [Several Agents from one repository](./guides/multiple-agents-one-repository.md)
 - [Application tool time limits](./guides/application-tool-time-limits.md)
+- [Tickets from an Agent](./guides/tickets.md)
 - [Runtime and HTTP contract](./reference/runtime-contract.md)
 - [Troubleshooting](./reference/troubleshooting.md)
 - [Testing and release gates](./reference/testing.md)

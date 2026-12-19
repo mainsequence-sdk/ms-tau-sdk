@@ -134,6 +134,15 @@ Two rules cap every grant:
 Everyone who holds a policy on the Agent benefits from its grants. Give an Agent that serves many
 people only access that all of them may have.
 
+### Tickets an Agent opens
+
+An Agent opens tickets in its own Environment through the platform's ticket tools
+([Tickets from an Agent](../guides/tickets.md)). A ticket it opens on its own belongs to its
+workload; one it opens while acting for a person belongs to that person and has the Agent's session
+attached. A ticket sent to Main Sequence support is read by support staff, with the records it
+points at and their logs, and can't be taken back. Keep credentials and secret values out of
+tickets.
+
 ## Teams and membership
 
 A Team groups people and workloads of an Organization. Who is in a Team and who manages it are
