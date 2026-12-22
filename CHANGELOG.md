@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.10 — 2026-12-22
+
+- **Ticket results name their authors.** A ticket, its comments, attached records and files carry
+  `created_by_user_name` and `created_by_agent_name` (`attached_by_…`, `uploaded_by_…`) next to the
+  UIDs. People are named to everyone who can read the ticket; an Agent only to readers who may see
+  it. [Tickets from an Agent](docs/guides/tickets.md#who-wrote-what) and the Security and access
+  guide say who sees which name.
+
+  **Not changed:** no runtime code changed; the fields come from the platform's ticket tools.
+
 ## 3.0.9 — 2026-12-18
 
 - **Agents can open tickets.** The platform's ticket tools reach a hosted Agent like every other
