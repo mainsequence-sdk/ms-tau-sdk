@@ -33,6 +33,21 @@ platform tool ([acting for the person](../reference/security-model.md#acting-for
   and no session is attached. Organization admins see it; nobody else does until it is shared, for
   example with `mainsequence__access_attach` on resource type `tickets`.
 
+## Who wrote what
+
+A ticket, each comment, each attached record and each file names who added it, next to their UIDs:
+`created_by_user_name` and `created_by_agent_name` (`attached_by_user_name`,
+`uploaded_by_user_name` and so on for records and files).
+
+- A person is named by their full name, else their email, to everyone who can read the ticket,
+  even someone who can't otherwise see that person in the Organization.
+- An Agent, or another workload, is named only to a reader who may see it; otherwise the name is
+  `null`. A ticket the Agent opens or writes on is therefore not enough to reveal the Agent's name
+  to its readers.
+- Acting for a person, the Agent's comment names both the person and the Agent; acting on its own,
+  only the Agent.
+- A reply from Main Sequence support names the staff member who wrote it.
+
 ## What support sees
 
 A ticket addressed to `support` is read by Main Sequence support staff, with the records it points
