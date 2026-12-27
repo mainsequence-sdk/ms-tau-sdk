@@ -24,8 +24,9 @@ semantic versioning for these supported surfaces:
 A runtime the platform hosts admits a request only with the platform's signed assertion, and lets
 only a session's owner, an Organization admin, or the Agent that delegated to it address that
 session (ADR 0019). Callers of a
-hosted runtime go through the platform, which forwards the assertion; platform probes use the
-launcher's own endpoints. A runtime that is not hosted handles requests as before.
+hosted runtime go through the platform, which forwards the assertion; platform probes use
+`/ms-health-deployment`, which `create_app()` answers outside request identity. A runtime that
+is not hosted handles requests as before.
 
 The documented local-mode workflow is one `mainsequence login` and no token in the project `.env`:
 local mode asks the Main Sequence CLI for its access token. The `MAINSEQUENCE_ACCESS_TOKEN` and

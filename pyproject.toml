@@ -23,6 +23,7 @@ dependencies = [
   "fastapi>=0.116",
   "httpx>=0.28",
   "jsonschema>=4.25,<5",
+  "mainsequence-runtime>=0.1.0.dev2",
   "mcp>=2.3,<3",
   "opentelemetry-api>=1.28,<2",
   "pydantic>=2.11",

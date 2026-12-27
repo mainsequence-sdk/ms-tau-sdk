@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.11 — 2026-12-27
+
+- **The application answers the platform's deployment health path itself.** Until now only the
+  platform launcher, which wrapped a hosted application from outside, answered
+  `GET /ms-health-deployment`. The launcher is going away, so `create_app()` now installs that
+  answer from the new `mainsequence-runtime` library, a run-time dependency from
+  `0.1.0.dev2` ([ADR 0033](docs/adrs/0033-deployment-health-from-the-shared-runtime-library.md)).
+  It answers `200 {"status":"ready"}` once the lifespan startup has completed and the Tau readiness
+  predicate, the one `/ready` uses, is true within three seconds, `503 {"status":"not_ready"}`
+  otherwise, and `405` with `Allow: GET` to other methods, with `Cache-Control: no-store`. The
+  answer sits outside every middleware of the application, request identity and middlewares added
+  after `create_app()` returns included, and is not a route. An application that declares the
+  path itself is refused when it starts serving.
+
+  **Not changed:** the request log, CORS, request identity and its declaration, sign-in, `/health`,
+  `/ready`, `/version` and `register_deployment_readiness_hook()`. The SDK still neither depends on
+  nor imports the `mainsequence` package. An application the launcher still serves keeps working:
+  the launcher answers the path before the application, and can still add its middlewares.
+
+  Tested through `create_app()` with the lifespan run as a server runs it, and with a stand-in for
+  the launcher.
+
 ## 3.0.10 — 2026-12-22
 
 - **Ticket results name their authors.** A ticket, its comments, attached records and files carry

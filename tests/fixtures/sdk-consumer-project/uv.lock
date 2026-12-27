@@ -52,9 +52,9 @@ wheels = [
 name = "certifi"
 version = "2026.10.19"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a6/bd/1436c50cc46699de0230fbaacc1d1de7bfec413176099949e9d5112e88f2/certifi-2026.10.19.tar.gz", hash = "sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae", size = 137598, upload-time = "2026-10-20T02:24:16.604828Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a6/bd/1436c50cc46699de0230fbaacc1d1de7bfec413176099949e9d5112e88f2/certifi-2026.10.19.tar.gz", hash = "sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae", size = 137598, upload-time = "2026-10-20T02:24:16.604Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/certifi-2026.10.19-py3-none-any.whl", hash = "sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b", size = 136464, upload-time = "2026-10-20T02:24:15.072385Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/certifi-2026.10.19-py3-none-any.whl", hash = "sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b", size = 136464, upload-time = "2026-10-20T02:24:15.072Z" },
 ]
 
 [[package]]
@@ -381,6 +381,19 @@ wheels = [
 ]
 
 [[package]]
+name = "mainsequence-runtime"
+version = "0.1.0.dev2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+    { name = "structlog" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/86/b7/ee3ef6af27ccc0d6e2c460791d3258414a9f6ad1129d8202e308216fef83/mainsequence_runtime-0.1.0.dev2.tar.gz", hash = "sha256:6674479fa79558b8b59b03389eef0e855d5a16ee749e2003908f168ef2fd0933", size = 22485, upload-time = "2026-12-27T21:22:22.135Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c7/b6/b85459c590d9e57c761451a2f9c9c1e1209df7b71aaccc2271c8fe33d407/mainsequence_runtime-0.1.0.dev2-py3-none-any.whl", hash = "sha256:c1ece198422eacacff430ebaf1616aa7f1752d156894edc676b1865b39b4a27d", size = 27287, upload-time = "2026-12-27T21:22:21.045Z" },
+]
+
+[[package]]
 name = "markdown-it-py"
 version = "4.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -458,16 +471,17 @@ wheels = [
 
 [[package]]
 name = "ms-tau-sdk"
-version = "2.0.13"
+version = "3.0.11"
 source = { directory = "../../../" }
 dependencies = [
-    { name = "certifi" },
     { name = "anyio" },
+    { name = "certifi" },
     { name = "concurrent-log-handler" },
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "mainsequence-runtime" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "pydantic" },
@@ -481,13 +495,14 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "anyio", specifier = ">=4.10" },
+    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "concurrent-log-handler", specifier = ">=0.9.28,<1" },
     { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.116" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.25,<5" },
+    { name = "mainsequence-runtime", specifier = ">=0.1.0.dev2" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "opentelemetry-api", specifier = ">=1.28,<2" },
     { name = "pydantic", specifier = ">=2.11" },
