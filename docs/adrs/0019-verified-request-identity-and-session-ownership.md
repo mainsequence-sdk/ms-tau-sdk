@@ -1,5 +1,10 @@
 # ADR 0019: Verified Request Identity and Session Ownership
 
+Amended 2026-12-27 by
+[ADR 0033: The deployment health answer comes from the shared runtime library](./0033-deployment-health-from-the-shared-runtime-library.md):
+the application `create_app()` returns answers `/ms-health-deployment` itself, from a layer outside
+request identity, instead of relying on the launcher (section 4).
+
 Amended 2026-10-21 for [issue #114](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/114): a
 Task attempt serves the person the platform names for running the Task, in its answer to the
 runtime's own creation or continuation of the Task or in the dispatch, instead of the person its
@@ -157,8 +162,10 @@ In hosted mode:
 - A WebSocket handshake follows the same rule and is closed with code 1008, or 1013 when the key
   set is unavailable. The SDK serves no WebSocket route.
 
-The launcher answers `/ms-health-deployment` and `/__mainsequence/healthz` before the application,
-so the platform's probes need no assertion. `/health`, `/ready` and `/version` are application
+`/ms-health-deployment` is answered outside request identity, by the layer `create_app()`
+installs from `mainsequence-runtime` (ADR 0033, amended 2026-12-27), so the platform's probe needs
+no assertion. Under the launcher, the launcher answers it, and `/__mainsequence/healthz`, before
+the application. `/health`, `/ready` and `/version` are application
 routes and need a caller assertion like any other.
 
 ### 5. Handlers receive the verified caller
