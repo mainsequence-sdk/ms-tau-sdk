@@ -125,7 +125,7 @@ def _answer(
     control: ProviderControl | None = None,
     custom_id: str | None = None,
 ) -> dict[str, Any]:
-    """tdag-django's documented hydrate answer, as a custom endpoint serves it."""
+    """The platform backend's documented hydrate answer, as a custom endpoint serves it."""
 
     entry: dict[str, Any] = {
         "uid": uid,
@@ -301,7 +301,7 @@ def _no_secret(*values: object) -> None:
 # Settings
 
 
-def test_release_setting_takes_a_uid_and_empty_means_tdag_django(tmp_path):
+def test_release_setting_takes_a_uid_and_empty_means_the_platform_backend(tmp_path):
     assert (
         TauSDKSettings(
             _env_file=None, provider_credential_hydrate_release_uid=RELEASE_UID.upper()
@@ -460,7 +460,7 @@ def test_a_local_hydrate_address_and_a_hydrate_release_are_exclusive(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_unset_hydrates_from_tdag_django_and_reaches_no_other_host(
+async def test_unset_hydrates_from_the_platform_backend_and_reaches_no_other_host(
     runtime_identity_token_file,
 ):
     network = _Network()
@@ -475,7 +475,7 @@ async def test_unset_hydrates_from_tdag_django_and_reaches_no_other_host(
 
 
 @pytest.mark.asyncio
-async def test_a_hosted_release_receives_tdag_djangos_body_and_only_its_token(
+async def test_a_hosted_release_receives_the_platform_backends_body_and_only_its_token(
     runtime_identity_token_file,
 ):
     unset = _Network()
@@ -504,7 +504,7 @@ async def test_a_hosted_release_receives_tdag_djangos_body_and_only_its_token(
     assert access.method == "POST"
     assert access.headers["authorization"] == "Bearer runtime-token"
     assert not [name for name in access.headers if name.lower().startswith("x-mainsequence-")]
-    # The hydrate goes to the release's RPC URL, never to tdag-django.
+    # The hydrate goes to the release's RPC URL, never to the platform backend.
     assert network.sent(host="backend.test", path=HYDRATE_PATH) == []
     [hydrate] = network.hydrations()
     assert str(hydrate.url) == f"{RPC_URL}{HYDRATE_PATH}"
@@ -749,7 +749,7 @@ async def test_a_malformed_answer_is_a_hydration_failure_without_a_value(
 
 
 @pytest.mark.asyncio
-async def test_a_server_error_is_retried_as_tdag_djangos_is(
+async def test_a_server_error_is_retried_as_the_platform_backends_is(
     runtime_identity_token_file, monkeypatch
 ):
     monkeypatch.setattr("ms_tau_sdk.backend.hydrate_endpoint.asyncio.sleep", AsyncMock())
@@ -1080,7 +1080,7 @@ async def test_a_custom_endpoint_hydrates_only_for_a_session(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_local_address_refusal_is_reported_like_tdag_djangos(tmp_path):
+async def test_a_local_address_refusal_is_reported_like_the_platform_backends(tmp_path):
     network = _Network()
     network.hydrate = [
         httpx.Response(

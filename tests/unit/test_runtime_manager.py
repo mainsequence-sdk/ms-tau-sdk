@@ -1554,7 +1554,7 @@ def _release_manager(tmp_path, bootstrap):
 
 
 def _bound_bootstrap(session_uid):
-    """A bootstrap tdag-django binds to the session owner's platform credential."""
+    """A bootstrap the platform backend binds to the session owner's platform credential."""
 
     bootstrap = _bootstrap(session_uid)
     return bootstrap.model_copy(

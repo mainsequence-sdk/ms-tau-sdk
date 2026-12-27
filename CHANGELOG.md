@@ -21,6 +21,9 @@
 
   Tested through `create_app()` with the lifespan run as a server runs it, and with a stand-in for
   the launcher.
+- **Documents name the platform backend by its role.** Decision records, the settings reference,
+  code comments, docstrings and test names say "the platform backend" instead of an internal
+  name. No setting, message or behaviour changed.
 
 ## 3.0.10 — 2026-12-22
 
@@ -419,11 +422,11 @@ order below before raising a `<3` range.
 
 - **Provider credentials can come from an application's own hydrate endpoint.** An application
   that serves people the platform does not know, and keeps their model credentials itself, can
-  serve tdag-django's hydrate contract, and the runtime then hydrates every session's credential
-  from it and none from the platform.
+  serve the platform backend's hydrate contract, and the runtime then hydrates every session's
+  credential from it and none from the platform.
   `MAINSEQUENCE_TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID` names a FastAPI release, in hosted and
   in local mode: the runtime obtains a short-lived token for it through `resolve-runtime-access`,
-  with its own credential and no delegation, and posts tdag-django's body to
+  with its own credential and no delegation, and posts the platform backend's body to
   `{rpc_url}/api/v1/model-provider-credentials/hydrate/` with that token alone. In local mode,
   `TAU_LOCAL_PROVIDER_CREDENTIAL_HYDRATE_URL` may instead name the developer's own service on a
   loopback origin, which receives no credential of any kind. In local mode with either, every

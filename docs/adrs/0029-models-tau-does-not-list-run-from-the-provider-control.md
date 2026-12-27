@@ -48,8 +48,8 @@ alike.
 
 When Tau's catalog knows the provider but does not list the model, the session runs from the
 hydrated provider control, as a provider Tau does not know does. The provider control's source is
-tdag-django's model-provider catalog, or a custom endpoint that read the provider's own model list
-(ADR 0027). It is the authority on what the model may do.
+the platform backend's model-provider catalog, or a custom endpoint that read the provider's own
+model list (ADR 0027). It is the authority on what the model may do.
 
 ### 2. Transport: the provider's own
 
@@ -116,7 +116,7 @@ when the platform still offers it; the platform decides what a provider offers.
   image for a model whose projection lacks `image` is refused.
 - The load logs `providers.model_outside_tau_catalog` once for an unlisted model and not for a
   listed one.
-- No change to tdag-django or to the provider control schema.
+- No change to the platform backend or to the provider control schema.
 
 ## Rejected
 
@@ -125,8 +125,8 @@ when the platform still offers it; the platform decides what a provider offers.
 - **tau-ai's `effective_catalog` with a user overlay or a refreshed models.dev cache.** It still
   lags releases, the `openai-codex` list does not come from models.dev, and every runtime would
   need a catalog file of its own.
-- **Offering only models Tau lists**, in tdag-django and in custom endpoints. People could not use
-  models their own subscription offers.
+- **Offering only models Tau lists**, in the platform backend and in custom endpoints. People could
+  not use models their own subscription offers.
 - **Waiting for huggingface/tau to let a host run unlisted models.** Proposed upstream as
   [huggingface/tau#796](https://github.com/huggingface/tau/issues/796); the runtime does not wait
   for it.

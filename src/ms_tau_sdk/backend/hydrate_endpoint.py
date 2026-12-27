@@ -1,7 +1,7 @@
 """Custom provider credential hydrate endpoints (ADR 0027).
 
-tdag-django's ``POST /api/v1/model-provider-credentials/hydrate/`` defines the hydrate contract. A
-custom endpoint implements the same contract for people the platform does not know:
+The platform backend's ``POST /api/v1/model-provider-credentials/hydrate/`` defines the hydrate
+contract. A custom endpoint implements the same contract for people the platform does not know:
 
 - a FastAPI release that ``TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID`` names, in
   hosted and in local mode. The runtime calls it with a short-lived token the platform mints for
