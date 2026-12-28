@@ -78,7 +78,8 @@ names the assertion the route required (`caller` or `platform`) and the reason, 
 - **401 `A valid caller assertion is required.`** The request did not come through the platform, or
   its assertion is missing, expired, duplicated, for another release or Environment, or a platform
   assertion. `X-User-UID` and the other gateway headers are not accepted in its place. This includes
-  `/health`, `/ready`, and `/version`; platform probes use the launcher's `/ms-health-deployment`.
+  `/health`, `/ready`, and `/version`; platform probes use `/ms-health-deployment`, which needs no
+  assertion.
 - **401 `A valid platform assertion is required.`** A request to `/internal/*` did not carry the
   platform's own assertion. Only the platform calls these routes.
 - **503 `Caller authentication is unavailable.`** The runtime could not fetch the platform's key set
@@ -96,6 +97,11 @@ names the assertion the route required (`caller` or `platform`) and the reason, 
   `app.state.mainsequence_request_identity` from the application object it serves. Serve the
   application `create_app()` returns; an application that mounts it inside another one declares
   nothing.
+- **`DeploymentHealthRouteCollisionError` when the application starts serving.** The application
+  declares `/ms-health-deployment` as a route or mount. That path is reserved: `create_app()`
+  already answers it ([Deployment readiness](./runtime-contract.md#deployment-readiness)). Remove
+  the application's own route, and register a readiness hook instead if the project has its own
+  condition.
 - **`ModuleNotFoundError` or `importlib.metadata.PackageNotFoundError` when the application or an
   extension loads.** A hosted runtime installs what the repository's committed `requirements.txt`
   lists, not what `pyproject.toml` or `uv.lock` adds to it, and runs the repository's files from

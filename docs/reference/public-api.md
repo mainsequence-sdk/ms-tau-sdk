@@ -214,9 +214,10 @@ result, with the access rules described in the
 
 ## `RUNTIME_HEALTH_ABI_VERSION`
 
-The exported version identifier for the SDK's readiness integration with the platform launcher.
+The exported version identifier for the SDK's readiness integration with the platform's
+deployment health answer, which `create_app()` installs from `mainsequence-runtime` (ADR 0033).
 `create_app()` publishes it automatically. Consumers may inspect it for compatibility diagnostics;
-leave its value and the launcher's reserved health routes to the SDK/platform integration.
+leave its value and the reserved `/ms-health-deployment` path to the SDK/platform integration.
 
 ## `ms_tau_sdk.model_relay`
 

@@ -1,11 +1,12 @@
 # ADR 0028: Session Subowners In The Runtime
 
-Status: Accepted — implemented in the SDK on 2026-11-08; the platform side is tdag-django ADR-042
+Status: Accepted — implemented in the SDK on 2026-11-08; the platform side is the backend's ADR-042
 
 Date: 2026-11-08
 
-Companion: tdag-django agents ADR-042, *Session Subowners For An Application's Own People*, which
-adds the subowner to the platform's session. This ADR records what the runtime does with it.
+Companion: the platform backend's agents ADR-042, *Session Subowners For An Application's Own
+People*, which adds the subowner to the platform's session. This ADR records what the runtime does
+with it.
 
 Amends, on acceptance:
 

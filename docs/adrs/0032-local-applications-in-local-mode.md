@@ -275,10 +275,10 @@ Taken by the owner on 2026-11-27.
 
 ## Requirements of the platform and other repositories
 
-None: the platform, tdag-django and mainsequence-sdk are unchanged, and a local application needs
+None: the platform backend and mainsequence-sdk are unchanged, and a local application needs
 nothing beyond mainsequence-sdk's request identity. A token bound to one local application would
-need tdag-django and mainsequence-sdk; it is not filed now, and would be filed as issues in those
-repositories, not changed from here, if shared development machines come to need it.
+need the platform backend and mainsequence-sdk; it is not filed now, and would be filed as issues in
+those repositories, not changed from here, if shared development machines come to need it.
 
 ## Rejected alternatives
 
@@ -288,9 +288,10 @@ repositories, not changed from here, if shared development machines come to need
 - **No credential, as for the local hydrate address of ADR 0027.** Local admission requires a
   Bearer, and the application must know its caller to authorize each tool.
 - **A token bound to the local application, minted by the platform.** It would remove the exposure
-  of section 2, because the application could not replay it against the platform. But tdag-django
-  would have to mint it and mainsequence-sdk's local admission accept it, and #102 would wait for
-  both. On a machine with one account it protects against almost nothing (Owner decisions, 1).
+  of section 2, because the application could not replay it against the platform. But the platform
+  backend would have to mint it and mainsequence-sdk's local admission accept it, and #102 would
+  wait for both. On a machine with one account it protects against almost nothing
+  (Owner decisions, 1).
 - **Requiring each local name to be declared in the Agent's workflow file.** It needs local mode to
   read that declaration first, which ADR 0026 left open (Owner decisions, 3).
 - **A JSON list shaped like `mcp_applications`, or one variable per application.** The object is

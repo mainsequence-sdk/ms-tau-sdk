@@ -60,7 +60,8 @@ HOSTED_SIGNAL_ENVS = (
 )
 LocalAuthSource = Literal["environment", "env_file", "cli"]
 RequestIdentityMode = Literal["assertion", "local"]
-# Where the process hydrates provider credentials: tdag-django, a release, or a loopback address.
+# Where the process hydrates provider credentials: the platform backend, a release, or a
+# loopback address.
 ProviderCredentialSource = Literal["mainsequence", "release", "local_address"]
 
 
@@ -248,8 +249,8 @@ class TauSDKSettings(BaseSettings):
         default=None,
         validation_alias="TAU_SUBOWNER_BAGGAGE_KEYS",
     )
-    # The FastAPI release that serves provider credential hydration instead of tdag-django, in
-    # hosted and in local mode (ADR 0027). Unset means tdag-django.
+    # The FastAPI release that serves provider credential hydration instead of the platform
+    # backend, in hosted and in local mode (ADR 0027). Unset means the platform backend.
     provider_credential_hydrate_release_uid: str | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -258,7 +259,8 @@ class TauSDKSettings(BaseSettings):
         ),
     )
     # Local mode only: the developer's own loopback service that serves provider credential
-    # hydration instead of tdag-django (ADR 0027, amended 2026-11-10). Kept as its origin.
+    # hydration instead of the platform backend (ADR 0027, amended 2026-11-10). Kept as its
+    # origin.
     local_provider_credential_hydrate_url: str | None = Field(
         default=None,
         validation_alias=LOCAL_PROVIDER_CREDENTIAL_HYDRATE_URL_ENV,
@@ -836,7 +838,7 @@ class TauSDKSettings(BaseSettings):
     def provider_credential_source(self) -> ProviderCredentialSource:
         """Name where provider credentials are hydrated from, never an address or a value.
 
-        ``mainsequence`` is tdag-django, the platform. ``release`` is the FastAPI release
+        ``mainsequence`` is the platform backend. ``release`` is the FastAPI release
         ``TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID`` names. ``local_address`` is the
         loopback service ``TAU_LOCAL_PROVIDER_CREDENTIAL_HYDRATE_URL`` names, in local mode.
         """

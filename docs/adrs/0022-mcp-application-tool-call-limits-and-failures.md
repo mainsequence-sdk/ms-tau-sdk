@@ -259,7 +259,7 @@ call is never replayed.
 The readiness wait asked again only while `runtime_access.state` was `waking`. For a few seconds
 after a deployment that creates a new revision, while it records which revision it would start,
 the platform answers `unavailable` with the notice code `runtime_evidence_pending` and
-`retry_after_ms` (Main-Sequence-Server-Side/tdag-django#1309). Tau failed that answer at once
+`retry_after_ms`, the delay after which asking again succeeds. Tau failed that answer at once
 with `access_unavailable`, although asking again after the hint would have succeeded.
 
 The platform's rule for a client, which mainsequence-sdk's ADR 0041 adopted in its amendment of

@@ -147,8 +147,8 @@ In hosted mode every request carries one platform-signed assertion in
 - A missing, invalid, expired, duplicated, or wrong-kind assertion gets 401. A key set that cannot
   be fetched gets 503. Both answers carry `{"detail": ...}` and `Cache-Control: no-store`.
 - The runtime never falls back to `X-User-UID` or any other header.
-- `OPTIONS` passes without an assertion. The launcher answers `/ms-health-deployment` and
-  `/__mainsequence/healthz` itself.
+- `OPTIONS` passes without an assertion. `/ms-health-deployment` is answered outside request
+  identity and needs no assertion (see [Deployment readiness](#deployment-readiness)).
 - Handlers read the verified caller from `request.state.user` (`uid`, `is_organization_admin`,
   and `in_teams()`, see [Team membership](#team-membership)) and `request.state.user_uid`. On a
   platform assertion both are `None`.
@@ -631,12 +631,28 @@ the platform.
 
 ### Deployment readiness
 
-Managed deployments expose the platform-owned `GET /ms-health-deployment`
-endpoint through the platform launcher. Projects do not create or
-scaffold that route. `ms-tau-sdk` automatically publishes the Tau readiness
-predicate consumed by the launcher: ASGI startup must be complete, the runtime
-manager must be ready and not draining, and an optional project readiness hook
-must return true.
+The platform asks `GET /ms-health-deployment` whether a deployment is ready. The application
+`create_app()` returns answers it itself, through the `mainsequence-runtime` library
+([ADR 0033](../adrs/0033-deployment-health-from-the-shared-runtime-library.md)). The answer comes
+from a layer outside every middleware of the application, including those added after
+`create_app()` returns, so no middleware, request identity included, can block or change it. It
+is not a route and is not in the OpenAPI document. Projects do not create or scaffold that path;
+an application that declares it as a route or mount is refused when it starts serving.
+
+| Request | Answer |
+| --- | --- |
+| `GET`, deployment ready | `200` `{"status":"ready"}` |
+| `GET`, not ready | `503` `{"status":"not_ready"}` |
+| Any other method | `405` `{"status":"method_not_allowed"}` with `Allow: GET` |
+
+Every answer carries `Cache-Control: no-store`. A deployment is ready when the ASGI lifespan
+startup has completed and has not failed or shut down, and the Tau readiness predicate that
+`ms-tau-sdk` publishes is true within three seconds: the runtime manager must be ready and not
+draining, and an optional project readiness hook must return true. A check that fails or times out
+answers not ready and writes a warning without the error's text.
+
+An application that the platform launcher still serves keeps working: the launcher answers the
+path itself, before the application, from the same predicate.
 
 Applications may register that optional, side-effect-free predicate once with
 `register_deployment_readiness_hook(app, hook)`. Hook failures and timeouts are
@@ -644,7 +660,7 @@ reported only as sanitized not-ready responses. The existing `/ready` route is
 a compatibility alias over the same Tau predicate; the reserved platform route
 remains outside the SDK's public FastAPI operation surface. In hosted mode
 `/ready` is an application route like any other and needs a caller assertion;
-platform probes use the launcher's endpoint.
+platform probes use `/ms-health-deployment`.
 
 ### Local-mode route boundary
 

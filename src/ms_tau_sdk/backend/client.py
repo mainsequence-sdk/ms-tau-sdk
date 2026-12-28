@@ -247,7 +247,7 @@ class MainSequenceClient:
         )
 
     def _custom_hydrate_endpoint(self) -> CustomHydrateEndpoint | None:
-        """The custom endpoint every hydration goes to instead of tdag-django, or None."""
+        """The custom endpoint every hydration goes to instead of the platform backend, or None."""
 
         release_uid = self.settings.provider_credential_hydrate_release_uid
         if release_uid is not None:
@@ -1015,8 +1015,8 @@ class MainSequenceClient:
 
         With a custom hydrate endpoint the body also names ``agent_session_uid``, the local
         session the hydration is for, so that the endpoint answers the credential of the person
-        that session serves (ADR 0027). Without one, the body is tdag-django's and never names a
-        session.
+        that session serves (ADR 0027). Without one, the body is the platform backend's and never
+        names a session.
         """
         selection: dict[str, str] = {"provider": provider, "model": model}
         if thinking_level:
@@ -1052,7 +1052,7 @@ class MainSequenceClient:
         model: str,
         payload: Mapping[str, Any],
     ) -> ProviderExecutionEvidence:
-        """Post one hydrate body to tdag-django, or to the custom endpoint when one is set.
+        """Post one hydrate body to the platform backend, or to the custom endpoint if one is set.
 
         A body that announces the model relay accepts only a relayed answer, and one that does
         not accepts none (ADR 0030).
@@ -1078,7 +1078,7 @@ class MainSequenceClient:
         data: Mapping[str, Any],
         relayed: bool,
     ) -> ProviderExecutionEvidence:
-        """Check a custom endpoint's answer against tdag-django's contract (ADR 0027, section 3).
+        """Check a custom answer against the platform backend's contract (ADR 0027, section 3).
 
         It holds exactly one credential, for the selected provider, with the endpoint's stable
         ``uid``; nothing missing or revoked; and the provider control of the selected provider and

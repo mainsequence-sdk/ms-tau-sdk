@@ -45,3 +45,5 @@ These records are the normative decisions for Main Sequence TAU SDK:
   (Accepted; implemented in the SDK for 3.0.4, amended for 3.0.5)
 - [ADR 0032: Local applications in local mode](./0032-local-applications-in-local-mode.md)
   (Accepted; implemented in the SDK for 3.0.7)
+- [ADR 0033: The deployment health answer comes from the shared runtime library](./0033-deployment-health-from-the-shared-runtime-library.md)
+  (Accepted; implemented in the SDK for 3.0.11)

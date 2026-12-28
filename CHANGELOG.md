@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.0.11 — 2026-12-27
+
+- **The application answers the platform's deployment health path itself.** Until now only the
+  platform launcher, which wrapped a hosted application from outside, answered
+  `GET /ms-health-deployment`. The launcher is going away, so `create_app()` now installs that
+  answer from the new `mainsequence-runtime` library, a run-time dependency from
+  `0.1.0` ([ADR 0033](docs/adrs/0033-deployment-health-from-the-shared-runtime-library.md)).
+  It answers `200 {"status":"ready"}` once the lifespan startup has completed and the Tau readiness
+  predicate, the one `/ready` uses, is true within three seconds, `503 {"status":"not_ready"}`
+  otherwise, and `405` with `Allow: GET` to other methods, with `Cache-Control: no-store`. The
+  answer sits outside every middleware of the application, request identity and middlewares added
+  after `create_app()` returns included, and is not a route. An application that declares the
+  path itself is refused when it starts serving.
+
+  **Not changed:** the request log, CORS, request identity and its declaration, sign-in, `/health`,
+  `/ready`, `/version` and `register_deployment_readiness_hook()`. The SDK still neither depends on
+  nor imports the `mainsequence` package. An application the launcher still serves keeps working:
+  the launcher answers the path before the application, and can still add its middlewares.
+
+  Tested through `create_app()` with the lifespan run as a server runs it, and with a stand-in for
+  the launcher.
+- **Documents name the platform backend by its role.** Decision records, the settings reference,
+  code comments, docstrings and test names say "the platform backend" instead of an internal
+  name. No setting, message or behaviour changed.
+
 ## 3.0.10 — 2026-12-22
 
 - **Ticket results name their authors.** A ticket, its comments, attached records and files carry
@@ -397,11 +422,11 @@ order below before raising a `<3` range.
 
 - **Provider credentials can come from an application's own hydrate endpoint.** An application
   that serves people the platform does not know, and keeps their model credentials itself, can
-  serve tdag-django's hydrate contract, and the runtime then hydrates every session's credential
-  from it and none from the platform.
+  serve the platform backend's hydrate contract, and the runtime then hydrates every session's
+  credential from it and none from the platform.
   `MAINSEQUENCE_TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID` names a FastAPI release, in hosted and
   in local mode: the runtime obtains a short-lived token for it through `resolve-runtime-access`,
-  with its own credential and no delegation, and posts tdag-django's body to
+  with its own credential and no delegation, and posts the platform backend's body to
   `{rpc_url}/api/v1/model-provider-credentials/hydrate/` with that token alone. In local mode,
   `TAU_LOCAL_PROVIDER_CREDENTIAL_HYDRATE_URL` may instead name the developer's own service on a
   loopback origin, which receives no credential of any kind. In local mode with either, every

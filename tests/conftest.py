@@ -64,8 +64,8 @@ def no_hosted_environment(monkeypatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-# A custom provider credential hydrate endpoint moves every hydration off tdag-django (ADR 0027),
-# so no test inherits one from the environment that runs it.
+# A custom provider credential hydrate endpoint moves every hydration off the platform backend
+# (ADR 0027), so no test inherits one from the environment that runs it.
 CUSTOM_HYDRATE_ENVIRONMENT = (
     "TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID",
     "MAINSEQUENCE_TAU_PROVIDER_CREDENTIAL_HYDRATE_RELEASE_UID",

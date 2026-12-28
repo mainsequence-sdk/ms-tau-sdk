@@ -11,6 +11,7 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from mainsequence_runtime import install_runtime_layers
 
 from ms_tau_sdk import __version__
 from ms_tau_sdk.api import a2a, chat, conversations, health, inspection, local_chat, sessions
@@ -110,6 +111,19 @@ def create_app(
     )
     app.state.settings = resolved
     install_tau_deployment_readiness_adapter(app)
+    # The platform's deployment health answer, `GET /ms-health-deployment`, comes from
+    # mainsequence-runtime. Its layer wraps the finished middleware stack when Starlette builds it,
+    # so it stays outside every middleware added here or after this function returns, and it is
+    # not a route. It reads the readiness check published just above. The request log, CORS and
+    # the WebSocket handling stay this SDK's own, so only the health answer is installed.
+    install_runtime_layers(
+        app,
+        component="ms_tau_sdk.http",
+        runtime_kind="coding_agent",
+        request_log=False,
+        cors=False,
+        websocket_check=False,
+    )
     # Added first, so it is the innermost middleware: request logging and CORS still wrap what it
     # rejects. In hosted mode it admits a request only with the platform's signed assertion.
     install_request_identity(app, resolved)
