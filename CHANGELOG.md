@@ -6,7 +6,7 @@
   platform launcher, which wrapped a hosted application from outside, answered
   `GET /ms-health-deployment`. The launcher is going away, so `create_app()` now installs that
   answer from the new `mainsequence-runtime` library, a run-time dependency from
-  `0.1.0.dev2` ([ADR 0033](docs/adrs/0033-deployment-health-from-the-shared-runtime-library.md)).
+  `0.1.0` ([ADR 0033](docs/adrs/0033-deployment-health-from-the-shared-runtime-library.md)).
   It answers `200 {"status":"ready"}` once the lifespan startup has completed and the Tau readiness
   predicate, the one `/ready` uses, is true within three seconds, `503 {"status":"not_ready"}`
   otherwise, and `405` with `Allow: GET` to other methods, with `Cache-Control: no-store`. The

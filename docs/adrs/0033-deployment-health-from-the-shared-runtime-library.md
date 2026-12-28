@@ -124,7 +124,8 @@ No environment variable, setting or export is added. `RUNTIME_HEALTH_ABI_VERSION
 
 ## Implementation
 
-- `pyproject.toml` requires `mainsequence-runtime>=0.1.0.dev2`; both locks gain it.
+- `pyproject.toml` requires `mainsequence-runtime>=0.1.0`, the library's first final release;
+  both locks carry it.
 - `src/ms_tau_sdk/app.py` makes the call in section 1.
 - `tests/contract/test_deployment_health.py` drives the lifespan through ASGI, as a server does,
   and checks the answers, a hook that says no or times out, a middleware added after
