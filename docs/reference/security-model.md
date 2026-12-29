@@ -143,6 +143,14 @@ attached. A ticket sent to Main Sequence support is read by support staff, with 
 points at and their logs, and can't be taken back. Keep credentials and secret values out of
 tickets.
 
+An Organization's admins choose who handles its tickets with the **Ticket handler** policy on the
+Organization. A person, a Team or an Agent's workload that holds it reads the Organization's
+tickets in the Environments it can enter, assigns them, and opens the records attached to them
+and their logs, including records it could not open otherwise. Attaching a record to a ticket
+therefore shows it to that ticket's handlers. Give the policy to an Agent only when everyone it
+serves may see what gets attached to tickets
+([who handles a ticket](../guides/tickets.md#who-handles-a-ticket)).
+
 Everyone who can read a ticket sees the names of the people who wrote on it, by full name or email,
 including the person an Agent acted for. The Agent's own name is shown only to readers who may see
 the Agent.

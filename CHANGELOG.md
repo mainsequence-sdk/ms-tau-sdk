@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Tickets are assigned, and their attached records open through the ticket.** The platform's
+  ticket tools gain `mainsequence__ticket_assign`, `mainsequence__ticket_attachment_get_record`
+  and `mainsequence__ticket_attachment_get_logs`; `mainsequence__ticket_list` filters by
+  `opened_by_me`, `assigned_to_me`, `unassigned`, `side`, `organization_uid` and `search`; and a
+  ticket result says who it is assigned to and who resolved or closed it. An Organization's admins
+  choose who handles its tickets with the Ticket handler policy on the Organization, which an
+  Agent's workload can hold. [Tickets from an Agent](docs/guides/tickets.md#who-handles-a-ticket)
+  and the Security and access guide say what a handler can do and see.
+
+  **Not changed:** no runtime code changed; the tools and fields come from the platform's catalog.
+
 ## 3.0.11 — 2026-12-27
 
 - **The application answers the platform's deployment health path itself.** Until now only the
