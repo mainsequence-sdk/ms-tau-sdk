@@ -12,8 +12,17 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 from structlog.contextvars import bind_contextvars, clear_contextvars
-from tau_agent.events import ToolExecutionEndEvent, ToolExecutionStartEvent
-from tau_agent.messages import TextContent
+from tau_agent.events import (
+    AgentEndEvent,
+    MessageEndEvent,
+    MessageStartEvent,
+    MessageUpdateEvent,
+    ToolExecutionEndEvent,
+    ToolExecutionStartEvent,
+    TurnEndEvent,
+)
+from tau_agent.messages import AssistantMessage, TextContent, Usage
+from tau_agent.provider_events import TextDeltaEvent
 from tau_agent.tools import AgentToolResult
 
 from ms_tau_sdk.app import create_app
@@ -901,6 +910,84 @@ def test_each_model_call_reports_its_own_first_output(capsys, monkeypatch):
     ]
     assert [event["model_attempt"] for event in ended[2:4]] == [1, 2]
     assert observer.terminal_fields()["first_token_ms"] == 3800.0
+
+
+def test_turn_usage_is_the_sum_of_its_model_calls(capsys):
+    # The turn carried its last call's counts, without the cache reads or the total (#163).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+    usages = [
+        Usage(input=100, output=20, cache_read=30, total_tokens=150),
+        Usage(input=200, output=40, cache_read=60, cache_write=5, reasoning=8, total_tokens=300),
+    ]
+    replies = [AssistantMessage(usage=usage) for usage in usages]
+    for message in replies:
+        delta = TextDeltaEvent(content_index=0, delta="private", partial=message)
+        for event in (
+            MessageStartEvent(message=message),
+            # The counts so far, on the stream's own events.
+            MessageUpdateEvent(message=message, assistant_message_event=delta),
+            MessageUpdateEvent(message=message, assistant_message_event=delta),
+            MessageEndEvent(message=message),
+            # Tau repeats the finished reply when it ends the turn, and all of them at the end.
+            TurnEndEvent(message=message),
+        ):
+            observer.observe(translate_tau_event(event))
+    observer.observe(translate_tau_event(AgentEndEvent(messages=replies)))
+
+    completed = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] == "agent.model.completed"
+    ]
+    fields = (
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_tokens",
+        "reasoning_tokens",
+        "total_tokens",
+    )
+    # A count the reply does not report is left out; Tau reports the others as 0.
+    assert [[event.get(field) for field in fields] for event in completed] == [
+        [100, 20, 30, 0, None, 150],
+        [200, 40, 60, 5, 8, 300],
+    ]
+    assert "reasoning_tokens" not in completed[0]
+    terminal = observer.terminal_fields()
+    assert [terminal[field] for field in fields] == [300, 60, 90, 5, 8, 450]
+
+
+def test_failed_attempts_and_silent_replies_count_only_the_usage_they_report(capsys):
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+    failed = {"role": "assistant", "stopReason": "error", "usage": {"input": 10, "totalTokens": 12}}
+
+    def call(end_type: str, data: dict[str, object]) -> None:
+        observer.observe(TauRuntimeEvent(type="message_start"))
+        observer.observe(TauRuntimeEvent(type=end_type, data=data))
+
+    call("model_error", {"status_code": 503, "usage": {"prompt_tokens": 5}})
+    call("message_end", {"message": failed})
+    call("message_end", {})
+    # The names providers use are read as before, and a total is never worked out.
+    call("model_end", {"usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+    # A tool's output is not the model's.
+    observer.observe(TauRuntimeEvent(type="tool_execution_end", data={"output": 99, "total": 99}))
+
+    ended = [
+        {key: value for key, value in event.items() if key.endswith("_tokens")}
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] in {"agent.model.completed", "agent.model.failed"}
+    ]
+    assert ended == [
+        {"input_tokens": 5},
+        {"input_tokens": 10, "total_tokens": 12},
+        {},
+        {"input_tokens": 7, "output_tokens": 3},
+    ]
+    totals = {k: v for k, v in observer.terminal_fields().items() if k.endswith("_tokens")}
+    assert totals == {"input_tokens": 22, "output_tokens": 3, "total_tokens": 12}
 
 
 @pytest.mark.parametrize("flag", ["isError", "is_error"])

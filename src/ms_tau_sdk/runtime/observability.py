@@ -18,6 +18,11 @@ Two latencies are measured, each to a different first output:
   provider answers; that leaves out the wait for the connection. A call with no output has none.
 - ``first_token_ms``, on the turn's and the run's lines, is what the caller waits for: from the
   start of the turn to its first text, tool calls and earlier model calls included.
+
+Token usage is read from the event that ends a model call, and from no other: Tau repeats a reply,
+its usage included, on the events that end the turn and the run. The call's terminal line carries
+that call's counts, and the turn's and the run's lines the sum over its calls. Counts are the
+provider's, a total included; none is worked out from the others.
 """
 
 from __future__ import annotations
@@ -76,6 +81,8 @@ def _nested_mapping(value: object, *names: str) -> Mapping[str, Any]:
 
 
 def _usage(data: Mapping[str, Any]) -> dict[str, int]:
+    """Return the counts one response reports, in Tau's names or a provider's."""
+
     candidates = [
         data,
         _nested_mapping(data, "usage"),
@@ -85,15 +92,25 @@ def _usage(data: Mapping[str, Any]) -> dict[str, int]:
     aliases = {
         "input_tokens": ("input_tokens", "input", "prompt_tokens"),
         "output_tokens": ("output_tokens", "output", "completion_tokens"),
-        "cached_input_tokens": ("cached_input_tokens", "cache_read_tokens"),
-        "reasoning_tokens": ("reasoning_tokens", "thinking_tokens"),
-        "total_tokens": ("total_tokens", "total"),
+        "cached_input_tokens": (
+            "cached_input_tokens",
+            "cache_read_tokens",
+            "cacheRead",
+            "cache_read",
+        ),
+        "cache_write_tokens": ("cache_write_tokens", "cacheWrite", "cache_write"),
+        "reasoning_tokens": ("reasoning_tokens", "thinking_tokens", "reasoning"),
+        "total_tokens": ("total_tokens", "total", "totalTokens"),
     }
     fields: dict[str, int] = {}
     for candidate in candidates:
         for field, names in aliases.items():
             value = _first(candidate, *names)
-            if isinstance(value, int | float) and field not in fields:
+            if (
+                isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and field not in fields
+            ):
                 fields[field] = int(value)
     return fields
 
@@ -120,6 +137,7 @@ class TauTurnObserver:
         self.model_calls = 0
         self.tool_calls = 0
         self.handoffs = 0
+        # The sum of what the turn's finished model calls reported.
         self.usage: dict[str, int] = {}
         self.terminal_failure: TerminalAssistantFailure | None = None
         self._model: tuple[str, float, int, TraceSpan] | None = None
@@ -216,8 +234,13 @@ class TauTurnObserver:
             elif event_type.endswith(("end", "completed", "failed")):
                 self._finish_handoff(data, failed=event_type.endswith("failed"))
 
-        for field, value in _usage(data).items():
-            self.usage[field] = max(self.usage.get(field, 0), value)
+    def _count_usage(self, data: Mapping[str, Any]) -> dict[str, int]:
+        """Add the finished model call's usage to the turn's, and return the call's."""
+
+        usage = _usage(data)
+        for field, value in usage.items():
+            self.usage[field] = self.usage.get(field, 0) + value
+        return usage
 
     def _start_model(self) -> None:
         if self._model is not None:
@@ -259,8 +282,7 @@ class TauTurnObserver:
             self._next_model_attempt,
             TraceSpan(),
         )
-        usage = _usage(data)
-        self.usage.update(usage)
+        usage = self._count_usage(data)
         model_duration_ms = round((time.monotonic() - started) * 1000, 3)
         safe_log(
             self.logger,
@@ -353,6 +375,7 @@ class TauTurnObserver:
             failure_uid=_bounded(data.get("failure_uid")),
             provider_failure_summary=_bounded(data.get("provider_failure_summary"), limit=256),
             outcome="rate_limited" if rate_limited else "failed",
+            **self._count_usage(data),
         )
         self._model = None
         self._next_model_attempt = attempt + 1 if retryable else 1

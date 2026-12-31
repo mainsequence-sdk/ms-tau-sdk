@@ -270,6 +270,13 @@ from the runtime logs by its trace id.
   timed from that same later moment. It is null for a call that produced no output.
   `first_token_ms`, on the `agent.turn.*` and `agent.run.*` lines, is from the start of the turn to
   its first text, with the tool calls and model calls before it included.
+- **Token usage** on `agent.model.completed` and `.failed` is that one model call's:
+  `input_tokens`, `output_tokens`, `cached_input_tokens` (read from the cache),
+  `cache_write_tokens`, `reasoning_tokens` and `total_tokens`. The counts are the provider's as Tau
+  reports them, `total_tokens` included, and none is worked out from the others. The
+  `agent.turn.*` and `agent.run.*` lines both carry the sum over the turn's model calls, failed ones
+  included, so add up one kind of line only. Tau reports a count the provider did not give as 0,
+  except `reasoning_tokens`, which is then left out.
 - **Tool calls carry no attempt number.** Each `agent.tool.*` line belongs to one `tool_call_uid`.
   Tau does not retry a tool: a second call to the same tool is a new call the model chose to make,
   and Tau's events name no earlier call it repeats, so whether it is a retry is unknown and is not

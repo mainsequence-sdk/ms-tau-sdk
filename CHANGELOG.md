@@ -29,6 +29,13 @@
   It is also on `agent.model.failed`, and is null for a call that produced no output. The turn's
   `first_token_ms` is unchanged
   ([#162](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/162)).
+- **A turn's token usage is the sum of its model calls.** `agent.turn.*` and `agent.run.*` lines
+  carried the last call's counts, so a turn that used a tool was undercounted. Cache reads
+  (`cached_input_tokens`), reasoning tokens and the provider's `total_tokens`, which were dropped
+  from Tau's replies, are now on every line that carries usage, with the new `cache_write_tokens`,
+  and `agent.model.failed` carries what a failed call reported. Usage and cost worked out from the
+  turn lines will rise to the real number
+  ([#163](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/163)).
 
 ## 3.0.11 — 2026-12-27
 
