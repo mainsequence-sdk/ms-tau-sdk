@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.12 — 2026-12-31
 
 - **Tickets are assigned, and their attached records open through the ticket.** The platform's
   ticket tools gain `mainsequence__ticket_assign`, `mainsequence__ticket_attachment_get_record`
