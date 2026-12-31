@@ -17,6 +17,12 @@
   was numbered as its retry. Tau's events carry nothing that says a call repeats an earlier one, so
   the lines no longer claim it. `tool_call_uid` tells calls apart, and `retryable` is unchanged
   ([#164](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/164)).
+- **A tool call that Tau reports as failed is logged as failed.** Tau marks a failed call only with
+  `isError`, which the lifecycle log did not read, so a tool that raised was logged as
+  `agent.tool.completed` with `outcome: "success"`. It is now `agent.tool.failed` with
+  `tool_error_type: "ToolError"`, so failure counts and alerts built on these lines will rise. An
+  MCP tool that answers with an error result is still logged as completed: Tau does not mark that
+  call as failed ([#161](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/161)).
 
 ## 3.0.11 — 2026-12-27
 

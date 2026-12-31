@@ -12,6 +12,9 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 from structlog.contextvars import bind_contextvars, clear_contextvars
+from tau_agent.events import ToolExecutionEndEvent, ToolExecutionStartEvent
+from tau_agent.messages import TextContent
+from tau_agent.tools import AgentToolResult
 
 from ms_tau_sdk.app import create_app
 from ms_tau_sdk.logging import (
@@ -20,7 +23,7 @@ from ms_tau_sdk.logging import (
     configure_logging,
     conversation_log_fields,
 )
-from ms_tau_sdk.runtime.events import TauRuntimeEvent
+from ms_tau_sdk.runtime.events import TauRuntimeEvent, translate_tau_event
 from ms_tau_sdk.runtime.observability import TauTurnObserver
 from ms_tau_sdk.settings import TauSDKSettings
 
@@ -838,6 +841,62 @@ def test_tau_tool_timeout_preserves_safe_canonical_approval_outcome(capsys):
     assert "private token" not in json.dumps(events)
     assert "private provider response" not in json.dumps(events)
     assert "private tool result" not in json.dumps(events)
+
+
+@pytest.mark.parametrize("flag", ["isError", "is_error"])
+@pytest.mark.parametrize(
+    ("is_error", "explicit", "error_type", "retryable"),
+    [
+        (False, None, None, False),
+        (True, None, "ToolError", False),
+        (True, "ConnectionError", "ConnectionError", True),
+    ],
+)
+def test_a_tool_call_tau_reports_as_failed_is_logged_as_failed(
+    capsys, monkeypatch, flag, is_error, explicit, error_type, retryable
+):
+    # Tau's own events: a failure is only the flag, without a category (#161).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    observer.observe(
+        translate_tau_event(
+            ToolExecutionStartEvent(
+                tool_call_id="t1", tool_name="lookup", args={"id": "private argument"}
+            )
+        )
+    )
+    clock[0] = 1.5
+    end = translate_tau_event(
+        ToolExecutionEndEvent(
+            tool_call_id="t1",
+            tool_name="lookup",
+            result=AgentToolResult(content=[TextContent(text="private error text")]),
+            is_error=is_error,
+        )
+    )
+    end.data[flag] = end.data.pop("isError")
+    if explicit is not None:
+        end.data["errorType"] = explicit
+    observer.observe(end)
+
+    started, *ended = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"].startswith("agent.tool.")
+    ]
+    assert len(ended) == 1
+    outcome = "failed" if is_error else "success"
+    assert ended[0]["event"] == ("agent.tool.failed" if is_error else "agent.tool.completed")
+    assert ended[0]["outcome"] == ended[0]["tool_outcome"] == outcome
+    assert ended[0]["tool_error_type"] == error_type
+    assert ended[0]["retryable"] is retryable
+    assert ended[0]["tool_call_uid"] == started["tool_call_uid"] == "t1"
+    assert ended[0].get("span_id") == started.get("span_id")
+    assert ended[0]["duration_ms"] == 1500.0
+    assert "private" not in json.dumps([started, *ended])
 
 
 @pytest.mark.parametrize("interleaved", [False, True])

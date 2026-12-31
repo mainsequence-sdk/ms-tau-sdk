@@ -268,6 +268,11 @@ from the runtime logs by its trace id.
   and Tau's events name no earlier call it repeats, so whether it is a retry is unknown and is not
   guessed from the tool's name or its arguments. `retryable` says only that the failure is of a
   kind that may be tried again.
+- **A failed tool call** is an `agent.tool.failed` line. Tau reports a failure as a flag without a
+  category, for a tool that raised, a call that was blocked or aborted, and an unknown tool alike;
+  its line says `tool_error_type: "ToolError"` and `retryable: false`. The error's text is not
+  logged. An MCP tool that answers with an error result is not marked by Tau, so its line is
+  `agent.tool.completed`.
 - **A Task attempt and other detached work** write no terminal line of their own, so they are no
   span of their own: the spans inside them are children of the span that started them. A
   dispatched Task's attempt runs in the span of the dispatch request, whose parent is the

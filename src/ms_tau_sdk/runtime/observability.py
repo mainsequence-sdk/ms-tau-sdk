@@ -391,6 +391,10 @@ class TauTurnObserver:
         error_type = _bounded(_first(data, "errorType", "error_type"))
         if not error_type and event_type:
             error_type = "TimeoutError" if "timeout" in event_type else "ToolError"
+        if not error_type and _first(data, "isError", "is_error") is True:
+            # Tau says only that the call failed, for a tool that raised, a call it blocked or
+            # aborted, and an unknown tool alike. The result's text is not read for a category.
+            error_type = "ToolError"
         outcome = "failed" if error_type else "success"
         retryable = error_type in {"TimeoutError", "ConnectionError"}
         safe_log(
