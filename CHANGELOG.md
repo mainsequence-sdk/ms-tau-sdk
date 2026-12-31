@@ -23,6 +23,12 @@
   `tool_error_type: "ToolError"`, so failure counts and alerts built on these lines will rise. An
   MCP tool that answers with an error result is still logged as completed: Tau does not mark that
   call as failed ([#161](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/161)).
+- **Each model call reports its own time to first output.** `model_first_token_ms` repeated the turn's
+  first call on every later call. It is now measured for each call, from Tau's own timing of the
+  request when the reply carries it, and counts thinking and tool calls as output as well as text.
+  It is also on `agent.model.failed`, and is null for a call that produced no output. The turn's
+  `first_token_ms` is unchanged
+  ([#162](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/162)).
 
 ## 3.0.11 — 2026-12-27
 

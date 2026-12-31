@@ -843,6 +843,66 @@ def test_tau_tool_timeout_preserves_safe_canonical_approval_outcome(capsys):
     assert "private tool result" not in json.dumps(events)
 
 
+def test_each_model_call_reports_its_own_first_output(capsys, monkeypatch):
+    # The turn's first output was repeated on every later call (#162).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    def at(milliseconds: int, event_type: str, **data: object) -> None:
+        clock[0] = milliseconds / 1000
+        observer.observe(TauRuntimeEvent(type=event_type, data=data))
+
+    def reply(**fields: object) -> dict[str, object]:
+        return {"role": "assistant", "stopReason": "stop", **fields}
+
+    # A tool call only: output of the call, but not yet text for the caller.
+    at(0, "message_start", message=reply())
+    at(150, "toolcall_start")
+    at(160, "toolcall_end")
+    at(170, "message_end", message=reply(stopReason="toolUse"))
+    # Text, after a gap for the tool.
+    at(3000, "message_start", message=reply())
+    at(3800, "text_delta", delta="private")
+    at(3900, "text_delta", delta="private")
+    at(4000, "message_end", message=reply())
+    # A failed attempt that had begun to think, its retry, and an attempt with no output.
+    at(5000, "message_start", message=reply())
+    at(5100, "thinking_delta", delta="private")
+    at(5200, "model_rate_limited", status_code=429)
+    at(6000, "message_start", message=reply())
+    at(6300, "text_delta", delta="private")
+    at(6400, "message_end", message=reply())
+    at(7000, "message_start", message=reply())
+    at(7500, "message_end", message=reply(stopReason="error"))
+    # Tau's own timing starts earlier, when the request is made.
+    at(8000, "message_start", message=reply())
+    at(8010, "text_delta", delta="private")
+    timing = {"timeToFirstOutputMs": 900, "totalDurationMs": 1200}
+    at(8300, "message_end", message=reply(timing=timing))
+    # Tau timed the call, and it had no output.
+    at(9000, "message_start", message=reply())
+    at(9100, "message_end", message=reply(timing={"totalDurationMs": 100}))
+
+    ended = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] in {"agent.model.completed", "agent.model.failed"}
+    ]
+    assert [(event["outcome"], event["model_first_token_ms"]) for event in ended] == [
+        ("success", 150.0),
+        ("success", 800.0),
+        ("rate_limited", 100.0),
+        ("success", 300.0),
+        ("failed", None),
+        ("success", 900.0),
+        ("success", None),
+    ]
+    assert [event["model_attempt"] for event in ended[2:4]] == [1, 2]
+    assert observer.terminal_fields()["first_token_ms"] == 3800.0
+
+
 @pytest.mark.parametrize("flag", ["isError", "is_error"])
 @pytest.mark.parametrize(
     ("is_error", "explicit", "error_type", "retryable"),

@@ -9,6 +9,15 @@ A tool call's lines carry no attempt number. Tau does not retry a tool: a second
 tool is a new call the model chose to make, and Tau's events name no earlier call it repeats.
 Whether it is a retry is therefore unknown, and neither the tool's name nor its arguments are used
 to guess. ``retryable`` says only that the failure is of a kind that may be tried again.
+
+Two latencies are measured, each to a different first output:
+
+- ``model_first_token_ms``, on a model call's terminal line, is that call's own: to its first text,
+  thinking or tool call. It is Tau's measurement, which starts when the request is made. A reply
+  that carries none is timed here instead, from the event that opens it, which Tau sends once the
+  provider answers; that leaves out the wait for the connection. A call with no output has none.
+- ``first_token_ms``, on the turn's and the run's lines, is what the caller waits for: from the
+  start of the turn to its first text, tool calls and earlier model calls included.
 """
 
 from __future__ import annotations
@@ -28,6 +37,19 @@ from .failures import (
     TerminalAssistantFailure,
     is_terminal_assistant_message,
     terminal_assistant_failure,
+)
+
+# What counts as a model call's first output: the events Tau's own timing counts, and the
+# ``message_delta`` of a stream that is not Tau's.
+_MODEL_OUTPUT_EVENTS = frozenset(
+    {
+        "message_delta",
+        "text_delta",
+        "thinking_delta",
+        "toolcall_delta",
+        "toolcall_end",
+        "toolcall_start",
+    }
 )
 
 
@@ -101,6 +123,8 @@ class TauTurnObserver:
         self.usage: dict[str, int] = {}
         self.terminal_failure: TerminalAssistantFailure | None = None
         self._model: tuple[str, float, int, TraceSpan] | None = None
+        # The open model call's first output, as observed from the event that opened it.
+        self._model_first_output_ms: float | None = None
         self._next_model_attempt = 1
         self._tools: dict[
             str,
@@ -166,6 +190,13 @@ class TauTurnObserver:
         }:
             self._fail_model(data, event_type=event_type)
 
+        if (
+            event_type in _MODEL_OUTPUT_EVENTS
+            and self._model is not None
+            and self._model_first_output_ms is None
+        ):
+            self._model_first_output_ms = round((time.monotonic() - self._model[1]) * 1000, 3)
+
         if event_type in {"text_delta", "message_delta"} and self.first_token_ms is None:
             self.first_token_ms = round(
                 (time.monotonic() - self.started_at) * 1000,
@@ -195,6 +226,7 @@ class TauTurnObserver:
         attempt = self._next_model_attempt
         span = TraceSpan()
         self._model = (call_uid, time.monotonic(), attempt, span)
+        self._model_first_output_ms = None
         self.model_calls += 1
         safe_log(
             self.logger,
@@ -208,6 +240,15 @@ class TauTurnObserver:
             model_operation="response",
             model_attempt=attempt,
         )
+
+    def _first_output_ms(self, data: Mapping[str, Any]) -> float | None:
+        """Return the finished call's time to first output, by Tau's clock when it gives one."""
+
+        timing = _nested_mapping(data, "message", "timing")
+        native = _first(timing, "timeToFirstOutputMs", "time_to_first_output_ms")
+        if isinstance(native, int | float) and not isinstance(native, bool):
+            return float(native)
+        return self._model_first_output_ms
 
     def _finish_model(self, data: Mapping[str, Any]) -> None:
         if self._model is None:
@@ -235,7 +276,7 @@ class TauTurnObserver:
             model_duration_ms=model_duration_ms,
             # A span's duration, under the name every terminal line gives it (ADR 0031).
             duration_ms=model_duration_ms,
-            model_first_token_ms=self.first_token_ms,
+            model_first_token_ms=self._first_output_ms(data),
             finish_reason=_bounded(_first(data, "stopReason", "stop_reason", "finish_reason")),
             provider_request_id=_bounded(_first(data, "provider_request_id", "response_id")),
             rate_limited=False,
@@ -299,6 +340,7 @@ class TauTurnObserver:
             model_attempt=attempt,
             model_duration_ms=model_duration_ms,
             duration_ms=model_duration_ms,
+            model_first_token_ms=self._first_output_ms(data),
             model_error_type=error_type,
             status_code=status_code,
             provider_request_id=_bounded(_first(data, "provider_request_id", "response_id")),

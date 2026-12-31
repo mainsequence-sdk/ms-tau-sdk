@@ -263,6 +263,13 @@ from the runtime logs by its trace id.
 
   A model provider's HTTP failure that Tau reports is also a `dependency.call.failed` line, its
   own span under the turn, with `dependency_name` `tau-ai`, the library that reports it.
+- **Time to first output** is measured twice. `model_first_token_ms`, on `agent.model.completed`
+  and `.failed`, is one model call's own: to its first text, thinking or tool call, from Tau's
+  measurement, which starts when the request is made. It can therefore be longer than the line's
+  `duration_ms`, which starts when the provider answers. A reply without Tau's measurement is
+  timed from that same later moment. It is null for a call that produced no output.
+  `first_token_ms`, on the `agent.turn.*` and `agent.run.*` lines, is from the start of the turn to
+  its first text, with the tool calls and model calls before it included.
 - **Tool calls carry no attempt number.** Each `agent.tool.*` line belongs to one `tool_call_uid`.
   Tau does not retry a tool: a second call to the same tool is a new call the model chose to make,
   and Tau's events name no earlier call it repeats, so whether it is a retry is unknown and is not
