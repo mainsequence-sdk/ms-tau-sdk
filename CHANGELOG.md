@@ -12,6 +12,11 @@
   and the Security and access guide say what a handler can do and see.
 
   **Not changed:** no runtime code changed; the tools and fields come from the platform's catalog.
+- **Two calls to the same tool are no longer reported as attempts of one call.** `agent.tool.*` lines
+  lose `tool_attempt`, which counted calls by tool name: a call that followed another call's failure
+  was numbered as its retry. Tau's events carry nothing that says a call repeats an earlier one, so
+  the lines no longer claim it. `tool_call_uid` tells calls apart, and `retryable` is unchanged
+  ([#164](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/164)).
 
 ## 3.0.11 — 2026-12-27
 

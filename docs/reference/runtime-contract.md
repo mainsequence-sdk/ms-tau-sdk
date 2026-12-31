@@ -263,6 +263,11 @@ from the runtime logs by its trace id.
 
   A model provider's HTTP failure that Tau reports is also a `dependency.call.failed` line, its
   own span under the turn, with `dependency_name` `tau-ai`, the library that reports it.
+- **Tool calls carry no attempt number.** Each `agent.tool.*` line belongs to one `tool_call_uid`.
+  Tau does not retry a tool: a second call to the same tool is a new call the model chose to make,
+  and Tau's events name no earlier call it repeats, so whether it is a retry is unknown and is not
+  guessed from the tool's name or its arguments. `retryable` says only that the failure is of a
+  kind that may be tried again.
 - **A Task attempt and other detached work** write no terminal line of their own, so they are no
   span of their own: the spans inside them are children of the span that started them. A
   dispatched Task's attempt runs in the span of the dispatch request, whose parent is the

@@ -4,6 +4,11 @@ Each model call attempt, tool call and handoff is its own span, a child of the s
 which is the turn's (ADR 0031). Its terminal line records it. A tool call's span is also the
 current span while the tool runs, so the platform, MCP and A2A calls the tool makes name it as
 their parent. A model call's span names nothing: model calls carry no caller context.
+
+A tool call's lines carry no attempt number. Tau does not retry a tool: a second call to the same
+tool is a new call the model chose to make, and Tau's events name no earlier call it repeats.
+Whether it is a retry is therefore unknown, and neither the tool's name nor its arguments are used
+to guess. ``retryable`` says only that the failure is of a kind that may be tried again.
 """
 
 from __future__ import annotations
@@ -99,9 +104,8 @@ class TauTurnObserver:
         self._next_model_attempt = 1
         self._tools: dict[
             str,
-            tuple[float, str, str, int, str | None, str, bool, str, TraceSpan],
+            tuple[float, str, str, str | None, str, bool, str, TraceSpan],
         ] = {}
-        self._tool_attempts: dict[str, int] = {}
         # The one tool call whose span is current. Tau runs a turn's tool calls one at a time.
         self._current_tool: str | None = None
         self._handoffs: dict[
@@ -319,8 +323,6 @@ class TauTurnObserver:
 
     def _start_tool(self, data: Mapping[str, Any]) -> None:
         call_uid, name, category = self._tool_identity(data)
-        attempt = self._tool_attempts.get(name, 0) + 1
-        self._tool_attempts[name] = attempt
         target_system = _bounded(_first(data, "target_system", "targetSystem"))
         side_effect_class = _bounded(data.get("side_effect_class")) or "unknown"
         approval_required = bool(data.get("approval_required", False))
@@ -337,7 +339,6 @@ class TauTurnObserver:
             time.monotonic(),
             name,
             category,
-            attempt,
             target_system,
             side_effect_class,
             approval_required,
@@ -361,7 +362,6 @@ class TauTurnObserver:
             side_effect_class=side_effect_class,
             approval_required=approval_required,
             approval_outcome=approval_outcome,
-            tool_attempt=attempt,
         )
 
     def _finish_tool(self, data: Mapping[str, Any], *, event_type: str = "") -> None:
@@ -370,7 +370,6 @@ class TauTurnObserver:
             started,
             name,
             category,
-            attempt,
             target_system,
             side_effect_class,
             approval_required,
@@ -382,7 +381,6 @@ class TauTurnObserver:
                 time.monotonic(),
                 fallback_name,
                 fallback_category,
-                self._tool_attempts.get(fallback_name, 1),
                 None,
                 "unknown",
                 False,
@@ -395,8 +393,6 @@ class TauTurnObserver:
             error_type = "TimeoutError" if "timeout" in event_type else "ToolError"
         outcome = "failed" if error_type else "success"
         retryable = error_type in {"TimeoutError", "ConnectionError"}
-        if not error_type:
-            self._tool_attempts.pop(name, None)
         safe_log(
             self.logger,
             "error" if error_type else "info",
@@ -410,7 +406,6 @@ class TauTurnObserver:
             side_effect_class=side_effect_class,
             approval_required=approval_required,
             approval_outcome=approval_outcome,
-            tool_attempt=attempt,
             result_size_bytes=_result_size(data),
             tool_error_type=error_type,
             retryable=retryable,

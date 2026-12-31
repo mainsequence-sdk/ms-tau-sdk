@@ -790,7 +790,7 @@ def test_tau_terminal_rate_limit_without_a_message_stays_retryable(capsys):
     assert failed[0]["retryable"] is True
 
 
-def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys):
+def test_tau_tool_timeout_preserves_safe_canonical_approval_outcome(capsys):
     configure_logging("INFO", machine_sink=True, human_sink=False)
     observer = TauTurnObserver(provider="openai", model="controlled-model")
     metadata = {
@@ -829,7 +829,8 @@ def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys
         for event in _json_events(capsys.readouterr().out)
         if event["event"].startswith("agent.tool.")
     ]
-    assert [event["tool_attempt"] for event in events] == [1, 1, 2, 2]
+    assert [event["tool_call_uid"] for event in events] == ["first", "first", "second", "second"]
+    assert all("tool_attempt" not in event for event in events)
     assert events[1]["tool_error_type"] == "TimeoutError"
     assert events[1]["retryable"] is True
     assert all(event["target_system"] == "jira" for event in events)
@@ -837,6 +838,44 @@ def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys
     assert "private token" not in json.dumps(events)
     assert "private provider response" not in json.dumps(events)
     assert "private tool result" not in json.dumps(events)
+
+
+@pytest.mark.parametrize("interleaved", [False, True])
+def test_calls_to_the_same_tool_are_never_reported_as_attempts_of_one_call(
+    capsys, monkeypatch, interleaved
+):
+    # Tau names no earlier call a call repeats, so two calls to one tool are two calls (#164).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    def start(call_uid: str, portfolio: str) -> tuple[str, dict[str, object]]:
+        data = {"toolCallId": call_uid, "toolName": "get_positions", "args": {"id": portfolio}}
+        return "tool_execution_start", data
+
+    first = [start("t1", "private-a"), ("tool_timeout", {"toolCallId": "t1"})]
+    second = [start("t2", "private-b"), ("tool_execution_end", {"toolCallId": "t2"})]
+    steps = [first[0], second[0], first[1], second[1]] if interleaved else [*first, *second]
+    for event_type, data in steps:
+        observer.observe(TauRuntimeEvent(type=event_type, data=data))
+        clock[0] += 1.0
+
+    events = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"].startswith("agent.tool.")
+    ]
+    assert len(events) == 4
+    assert all("tool_attempt" not in event for event in events)
+    ended = {event["tool_call_uid"]: event for event in events if "tool_outcome" in event}
+    assert ended["t1"]["event"] == "agent.tool.failed"
+    assert ended["t1"]["retryable"] is True
+    assert ended["t2"]["event"] == "agent.tool.completed"
+    duration_ms = 2000.0 if interleaved else 1000.0
+    assert [ended[uid]["duration_ms"] for uid in ("t1", "t2")] == [duration_ms, duration_ms]
+    assert observer.terminal_fields()["tool_calls"] == 2
+    assert "private-" not in json.dumps(events)
 
 
 def test_tau_handoff_carries_session_correlation_and_allowlisted_reason(capsys):
