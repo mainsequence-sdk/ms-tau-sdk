@@ -263,6 +263,30 @@ from the runtime logs by its trace id.
 
   A model provider's HTTP failure that Tau reports is also a `dependency.call.failed` line, its
   own span under the turn, with `dependency_name` `tau-ai`, the library that reports it.
+- **Time to first output** is measured twice. `model_first_token_ms`, on `agent.model.completed`
+  and `.failed`, is one model call's own: to its first text, thinking or tool call, from Tau's
+  measurement, which starts when the request is made. It can therefore be longer than the line's
+  `duration_ms`, which starts when the provider answers. A reply without Tau's measurement is
+  timed from that same later moment. It is null for a call that produced no output.
+  `first_token_ms`, on the `agent.turn.*` and `agent.run.*` lines, is from the start of the turn to
+  its first text, with the tool calls and model calls before it included.
+- **Token usage** on `agent.model.completed` and `.failed` is that one model call's:
+  `input_tokens`, `output_tokens`, `cached_input_tokens` (read from the cache),
+  `cache_write_tokens`, `reasoning_tokens` and `total_tokens`. The counts are the provider's as Tau
+  reports them, `total_tokens` included, and none is worked out from the others. The
+  `agent.turn.*` and `agent.run.*` lines both carry the sum over the turn's model calls, failed ones
+  included, so add up one kind of line only. Tau reports a count the provider did not give as 0,
+  except `reasoning_tokens`, which is then left out.
+- **Tool calls carry no attempt number.** Each `agent.tool.*` line belongs to one `tool_call_uid`.
+  Tau does not retry a tool: a second call to the same tool is a new call the model chose to make,
+  and Tau's events name no earlier call it repeats, so whether it is a retry is unknown and is not
+  guessed from the tool's name or its arguments. `retryable` says only that the failure is of a
+  kind that may be tried again.
+- **A failed tool call** is an `agent.tool.failed` line. Tau reports a failure as a flag without a
+  category, for a tool that raised, a call that was blocked or aborted, and an unknown tool alike;
+  its line says `tool_error_type: "ToolError"` and `retryable: false`. The error's text is not
+  logged. An MCP tool that answers with an error result is not marked by Tau, so its line is
+  `agent.tool.completed`.
 - **A Task attempt and other detached work** write no terminal line of their own, so they are no
   span of their own: the spans inside them are children of the span that started them. A
   dispatched Task's attempt runs in the span of the dispatch request, whose parent is the

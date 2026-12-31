@@ -12,6 +12,18 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 from structlog.contextvars import bind_contextvars, clear_contextvars
+from tau_agent.events import (
+    AgentEndEvent,
+    MessageEndEvent,
+    MessageStartEvent,
+    MessageUpdateEvent,
+    ToolExecutionEndEvent,
+    ToolExecutionStartEvent,
+    TurnEndEvent,
+)
+from tau_agent.messages import AssistantMessage, TextContent, Usage
+from tau_agent.provider_events import TextDeltaEvent
+from tau_agent.tools import AgentToolResult
 
 from ms_tau_sdk.app import create_app
 from ms_tau_sdk.logging import (
@@ -20,7 +32,7 @@ from ms_tau_sdk.logging import (
     configure_logging,
     conversation_log_fields,
 )
-from ms_tau_sdk.runtime.events import TauRuntimeEvent
+from ms_tau_sdk.runtime.events import TauRuntimeEvent, translate_tau_event
 from ms_tau_sdk.runtime.observability import TauTurnObserver
 from ms_tau_sdk.settings import TauSDKSettings
 
@@ -790,7 +802,7 @@ def test_tau_terminal_rate_limit_without_a_message_stays_retryable(capsys):
     assert failed[0]["retryable"] is True
 
 
-def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys):
+def test_tau_tool_timeout_preserves_safe_canonical_approval_outcome(capsys):
     configure_logging("INFO", machine_sink=True, human_sink=False)
     observer = TauTurnObserver(provider="openai", model="controlled-model")
     metadata = {
@@ -829,7 +841,8 @@ def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys
         for event in _json_events(capsys.readouterr().out)
         if event["event"].startswith("agent.tool.")
     ]
-    assert [event["tool_attempt"] for event in events] == [1, 1, 2, 2]
+    assert [event["tool_call_uid"] for event in events] == ["first", "first", "second", "second"]
+    assert all("tool_attempt" not in event for event in events)
     assert events[1]["tool_error_type"] == "TimeoutError"
     assert events[1]["retryable"] is True
     assert all(event["target_system"] == "jira" for event in events)
@@ -837,6 +850,238 @@ def test_tau_tool_timeout_retry_preserves_safe_canonical_approval_outcome(capsys
     assert "private token" not in json.dumps(events)
     assert "private provider response" not in json.dumps(events)
     assert "private tool result" not in json.dumps(events)
+
+
+def test_each_model_call_reports_its_own_first_output(capsys, monkeypatch):
+    # The turn's first output was repeated on every later call (#162).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    def at(milliseconds: int, event_type: str, **data: object) -> None:
+        clock[0] = milliseconds / 1000
+        observer.observe(TauRuntimeEvent(type=event_type, data=data))
+
+    def reply(**fields: object) -> dict[str, object]:
+        return {"role": "assistant", "stopReason": "stop", **fields}
+
+    # A tool call only: output of the call, but not yet text for the caller.
+    at(0, "message_start", message=reply())
+    at(150, "toolcall_start")
+    at(160, "toolcall_end")
+    at(170, "message_end", message=reply(stopReason="toolUse"))
+    # Text, after a gap for the tool.
+    at(3000, "message_start", message=reply())
+    at(3800, "text_delta", delta="private")
+    at(3900, "text_delta", delta="private")
+    at(4000, "message_end", message=reply())
+    # A failed attempt that had begun to think, its retry, and an attempt with no output.
+    at(5000, "message_start", message=reply())
+    at(5100, "thinking_delta", delta="private")
+    at(5200, "model_rate_limited", status_code=429)
+    at(6000, "message_start", message=reply())
+    at(6300, "text_delta", delta="private")
+    at(6400, "message_end", message=reply())
+    at(7000, "message_start", message=reply())
+    at(7500, "message_end", message=reply(stopReason="error"))
+    # Tau's own timing starts earlier, when the request is made.
+    at(8000, "message_start", message=reply())
+    at(8010, "text_delta", delta="private")
+    timing = {"timeToFirstOutputMs": 900, "totalDurationMs": 1200}
+    at(8300, "message_end", message=reply(timing=timing))
+    # Tau timed the call, and it had no output.
+    at(9000, "message_start", message=reply())
+    at(9100, "message_end", message=reply(timing={"totalDurationMs": 100}))
+
+    ended = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] in {"agent.model.completed", "agent.model.failed"}
+    ]
+    assert [(event["outcome"], event["model_first_token_ms"]) for event in ended] == [
+        ("success", 150.0),
+        ("success", 800.0),
+        ("rate_limited", 100.0),
+        ("success", 300.0),
+        ("failed", None),
+        ("success", 900.0),
+        ("success", None),
+    ]
+    assert [event["model_attempt"] for event in ended[2:4]] == [1, 2]
+    assert observer.terminal_fields()["first_token_ms"] == 3800.0
+
+
+def test_turn_usage_is_the_sum_of_its_model_calls(capsys):
+    # The turn carried its last call's counts, without the cache reads or the total (#163).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+    usages = [
+        Usage(input=100, output=20, cache_read=30, total_tokens=150),
+        Usage(input=200, output=40, cache_read=60, cache_write=5, reasoning=8, total_tokens=300),
+    ]
+    replies = [AssistantMessage(usage=usage) for usage in usages]
+    for message in replies:
+        delta = TextDeltaEvent(content_index=0, delta="private", partial=message)
+        for event in (
+            MessageStartEvent(message=message),
+            # The counts so far, on the stream's own events.
+            MessageUpdateEvent(message=message, assistant_message_event=delta),
+            MessageUpdateEvent(message=message, assistant_message_event=delta),
+            MessageEndEvent(message=message),
+            # Tau repeats the finished reply when it ends the turn, and all of them at the end.
+            TurnEndEvent(message=message),
+        ):
+            observer.observe(translate_tau_event(event))
+    observer.observe(translate_tau_event(AgentEndEvent(messages=replies)))
+
+    completed = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] == "agent.model.completed"
+    ]
+    fields = (
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_tokens",
+        "reasoning_tokens",
+        "total_tokens",
+    )
+    # A count the reply does not report is left out; Tau reports the others as 0.
+    assert [[event.get(field) for field in fields] for event in completed] == [
+        [100, 20, 30, 0, None, 150],
+        [200, 40, 60, 5, 8, 300],
+    ]
+    assert "reasoning_tokens" not in completed[0]
+    terminal = observer.terminal_fields()
+    assert [terminal[field] for field in fields] == [300, 60, 90, 5, 8, 450]
+
+
+def test_failed_attempts_and_silent_replies_count_only_the_usage_they_report(capsys):
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+    failed = {"role": "assistant", "stopReason": "error", "usage": {"input": 10, "totalTokens": 12}}
+
+    def call(end_type: str, data: dict[str, object]) -> None:
+        observer.observe(TauRuntimeEvent(type="message_start"))
+        observer.observe(TauRuntimeEvent(type=end_type, data=data))
+
+    call("model_error", {"status_code": 503, "usage": {"prompt_tokens": 5}})
+    call("message_end", {"message": failed})
+    call("message_end", {})
+    # The names providers use are read as before, and a total is never worked out.
+    call("model_end", {"usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+    # A tool's output is not the model's.
+    observer.observe(TauRuntimeEvent(type="tool_execution_end", data={"output": 99, "total": 99}))
+
+    ended = [
+        {key: value for key, value in event.items() if key.endswith("_tokens")}
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] in {"agent.model.completed", "agent.model.failed"}
+    ]
+    assert ended == [
+        {"input_tokens": 5},
+        {"input_tokens": 10, "total_tokens": 12},
+        {},
+        {"input_tokens": 7, "output_tokens": 3},
+    ]
+    totals = {k: v for k, v in observer.terminal_fields().items() if k.endswith("_tokens")}
+    assert totals == {"input_tokens": 22, "output_tokens": 3, "total_tokens": 12}
+
+
+@pytest.mark.parametrize("flag", ["isError", "is_error"])
+@pytest.mark.parametrize(
+    ("is_error", "explicit", "error_type", "retryable"),
+    [
+        (False, None, None, False),
+        (True, None, "ToolError", False),
+        (True, "ConnectionError", "ConnectionError", True),
+    ],
+)
+def test_a_tool_call_tau_reports_as_failed_is_logged_as_failed(
+    capsys, monkeypatch, flag, is_error, explicit, error_type, retryable
+):
+    # Tau's own events: a failure is only the flag, without a category (#161).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    observer.observe(
+        translate_tau_event(
+            ToolExecutionStartEvent(
+                tool_call_id="t1", tool_name="lookup", args={"id": "private argument"}
+            )
+        )
+    )
+    clock[0] = 1.5
+    end = translate_tau_event(
+        ToolExecutionEndEvent(
+            tool_call_id="t1",
+            tool_name="lookup",
+            result=AgentToolResult(content=[TextContent(text="private error text")]),
+            is_error=is_error,
+        )
+    )
+    end.data[flag] = end.data.pop("isError")
+    if explicit is not None:
+        end.data["errorType"] = explicit
+    observer.observe(end)
+
+    started, *ended = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"].startswith("agent.tool.")
+    ]
+    assert len(ended) == 1
+    outcome = "failed" if is_error else "success"
+    assert ended[0]["event"] == ("agent.tool.failed" if is_error else "agent.tool.completed")
+    assert ended[0]["outcome"] == ended[0]["tool_outcome"] == outcome
+    assert ended[0]["tool_error_type"] == error_type
+    assert ended[0]["retryable"] is retryable
+    assert ended[0]["tool_call_uid"] == started["tool_call_uid"] == "t1"
+    assert ended[0].get("span_id") == started.get("span_id")
+    assert ended[0]["duration_ms"] == 1500.0
+    assert "private" not in json.dumps([started, *ended])
+
+
+@pytest.mark.parametrize("interleaved", [False, True])
+def test_calls_to_the_same_tool_are_never_reported_as_attempts_of_one_call(
+    capsys, monkeypatch, interleaved
+):
+    # Tau names no earlier call a call repeats, so two calls to one tool are two calls (#164).
+    configure_logging("INFO", machine_sink=True, human_sink=False)
+    clock = [0.0]
+    monkeypatch.setattr("ms_tau_sdk.runtime.observability.time.monotonic", lambda: clock[0])
+    observer = TauTurnObserver(provider="openai", model="controlled-model")
+
+    def start(call_uid: str, portfolio: str) -> tuple[str, dict[str, object]]:
+        data = {"toolCallId": call_uid, "toolName": "get_positions", "args": {"id": portfolio}}
+        return "tool_execution_start", data
+
+    first = [start("t1", "private-a"), ("tool_timeout", {"toolCallId": "t1"})]
+    second = [start("t2", "private-b"), ("tool_execution_end", {"toolCallId": "t2"})]
+    steps = [first[0], second[0], first[1], second[1]] if interleaved else [*first, *second]
+    for event_type, data in steps:
+        observer.observe(TauRuntimeEvent(type=event_type, data=data))
+        clock[0] += 1.0
+
+    events = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"].startswith("agent.tool.")
+    ]
+    assert len(events) == 4
+    assert all("tool_attempt" not in event for event in events)
+    ended = {event["tool_call_uid"]: event for event in events if "tool_outcome" in event}
+    assert ended["t1"]["event"] == "agent.tool.failed"
+    assert ended["t1"]["retryable"] is True
+    assert ended["t2"]["event"] == "agent.tool.completed"
+    duration_ms = 2000.0 if interleaved else 1000.0
+    assert [ended[uid]["duration_ms"] for uid in ("t1", "t2")] == [duration_ms, duration_ms]
+    assert observer.terminal_fields()["tool_calls"] == 2
+    assert "private-" not in json.dumps(events)
 
 
 def test_tau_handoff_carries_session_correlation_and_allowlisted_reason(capsys):

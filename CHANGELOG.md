@@ -1,5 +1,42 @@
 # Changelog
 
+## 3.0.12 — 2026-12-31
+
+- **Tickets are assigned, and their attached records open through the ticket.** The platform's
+  ticket tools gain `mainsequence__ticket_assign`, `mainsequence__ticket_attachment_get_record`
+  and `mainsequence__ticket_attachment_get_logs`; `mainsequence__ticket_list` filters by
+  `opened_by_me`, `assigned_to_me`, `unassigned`, `side`, `organization_uid` and `search`; and a
+  ticket result says who it is assigned to and who resolved or closed it. An Organization's admins
+  choose who handles its tickets with the Ticket handler policy on the Organization, which an
+  Agent's workload can hold. [Tickets from an Agent](docs/guides/tickets.md#who-handles-a-ticket)
+  and the Security and access guide say what a handler can do and see.
+
+  **Not changed:** no runtime code changed; the tools and fields come from the platform's catalog.
+- **Two calls to the same tool are no longer reported as attempts of one call.** `agent.tool.*` lines
+  lose `tool_attempt`, which counted calls by tool name: a call that followed another call's failure
+  was numbered as its retry. Tau's events carry nothing that says a call repeats an earlier one, so
+  the lines no longer claim it. `tool_call_uid` tells calls apart, and `retryable` is unchanged
+  ([#164](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/164)).
+- **A tool call that Tau reports as failed is logged as failed.** Tau marks a failed call only with
+  `isError`, which the lifecycle log did not read, so a tool that raised was logged as
+  `agent.tool.completed` with `outcome: "success"`. It is now `agent.tool.failed` with
+  `tool_error_type: "ToolError"`, so failure counts and alerts built on these lines will rise. An
+  MCP tool that answers with an error result is still logged as completed: Tau does not mark that
+  call as failed ([#161](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/161)).
+- **Each model call reports its own time to first output.** `model_first_token_ms` repeated the turn's
+  first call on every later call. It is now measured for each call, from Tau's own timing of the
+  request when the reply carries it, and counts thinking and tool calls as output as well as text.
+  It is also on `agent.model.failed`, and is null for a call that produced no output. The turn's
+  `first_token_ms` is unchanged
+  ([#162](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/162)).
+- **A turn's token usage is the sum of its model calls.** `agent.turn.*` and `agent.run.*` lines
+  carried the last call's counts, so a turn that used a tool was undercounted. Cache reads
+  (`cached_input_tokens`), reasoning tokens and the provider's `total_tokens`, which were dropped
+  from Tau's replies, are now on every line that carries usage, with the new `cache_write_tokens`,
+  and `agent.model.failed` carries what a failed call reported. Usage and cost worked out from the
+  turn lines will rise to the real number
+  ([#163](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/163)).
+
 ## 3.0.11 — 2026-12-27
 
 - **The application answers the platform's deployment health path itself.** Until now only the

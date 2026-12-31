@@ -4,6 +4,25 @@ Each model call attempt, tool call and handoff is its own span, a child of the s
 which is the turn's (ADR 0031). Its terminal line records it. A tool call's span is also the
 current span while the tool runs, so the platform, MCP and A2A calls the tool makes name it as
 their parent. A model call's span names nothing: model calls carry no caller context.
+
+A tool call's lines carry no attempt number. Tau does not retry a tool: a second call to the same
+tool is a new call the model chose to make, and Tau's events name no earlier call it repeats.
+Whether it is a retry is therefore unknown, and neither the tool's name nor its arguments are used
+to guess. ``retryable`` says only that the failure is of a kind that may be tried again.
+
+Two latencies are measured, each to a different first output:
+
+- ``model_first_token_ms``, on a model call's terminal line, is that call's own: to its first text,
+  thinking or tool call. It is Tau's measurement, which starts when the request is made. A reply
+  that carries none is timed here instead, from the event that opens it, which Tau sends once the
+  provider answers; that leaves out the wait for the connection. A call with no output has none.
+- ``first_token_ms``, on the turn's and the run's lines, is what the caller waits for: from the
+  start of the turn to its first text, tool calls and earlier model calls included.
+
+Token usage is read from the event that ends a model call, and from no other: Tau repeats a reply,
+its usage included, on the events that end the turn and the run. The call's terminal line carries
+that call's counts, and the turn's and the run's lines the sum over its calls. Counts are the
+provider's, a total included; none is worked out from the others.
 """
 
 from __future__ import annotations
@@ -23,6 +42,19 @@ from .failures import (
     TerminalAssistantFailure,
     is_terminal_assistant_message,
     terminal_assistant_failure,
+)
+
+# What counts as a model call's first output: the events Tau's own timing counts, and the
+# ``message_delta`` of a stream that is not Tau's.
+_MODEL_OUTPUT_EVENTS = frozenset(
+    {
+        "message_delta",
+        "text_delta",
+        "thinking_delta",
+        "toolcall_delta",
+        "toolcall_end",
+        "toolcall_start",
+    }
 )
 
 
@@ -49,6 +81,8 @@ def _nested_mapping(value: object, *names: str) -> Mapping[str, Any]:
 
 
 def _usage(data: Mapping[str, Any]) -> dict[str, int]:
+    """Return the counts one response reports, in Tau's names or a provider's."""
+
     candidates = [
         data,
         _nested_mapping(data, "usage"),
@@ -58,15 +92,25 @@ def _usage(data: Mapping[str, Any]) -> dict[str, int]:
     aliases = {
         "input_tokens": ("input_tokens", "input", "prompt_tokens"),
         "output_tokens": ("output_tokens", "output", "completion_tokens"),
-        "cached_input_tokens": ("cached_input_tokens", "cache_read_tokens"),
-        "reasoning_tokens": ("reasoning_tokens", "thinking_tokens"),
-        "total_tokens": ("total_tokens", "total"),
+        "cached_input_tokens": (
+            "cached_input_tokens",
+            "cache_read_tokens",
+            "cacheRead",
+            "cache_read",
+        ),
+        "cache_write_tokens": ("cache_write_tokens", "cacheWrite", "cache_write"),
+        "reasoning_tokens": ("reasoning_tokens", "thinking_tokens", "reasoning"),
+        "total_tokens": ("total_tokens", "total", "totalTokens"),
     }
     fields: dict[str, int] = {}
     for candidate in candidates:
         for field, names in aliases.items():
             value = _first(candidate, *names)
-            if isinstance(value, int | float) and field not in fields:
+            if (
+                isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and field not in fields
+            ):
                 fields[field] = int(value)
     return fields
 
@@ -93,15 +137,17 @@ class TauTurnObserver:
         self.model_calls = 0
         self.tool_calls = 0
         self.handoffs = 0
+        # The sum of what the turn's finished model calls reported.
         self.usage: dict[str, int] = {}
         self.terminal_failure: TerminalAssistantFailure | None = None
         self._model: tuple[str, float, int, TraceSpan] | None = None
+        # The open model call's first output, as observed from the event that opened it.
+        self._model_first_output_ms: float | None = None
         self._next_model_attempt = 1
         self._tools: dict[
             str,
-            tuple[float, str, str, int, str | None, str, bool, str, TraceSpan],
+            tuple[float, str, str, str | None, str, bool, str, TraceSpan],
         ] = {}
-        self._tool_attempts: dict[str, int] = {}
         # The one tool call whose span is current. Tau runs a turn's tool calls one at a time.
         self._current_tool: str | None = None
         self._handoffs: dict[
@@ -162,6 +208,13 @@ class TauTurnObserver:
         }:
             self._fail_model(data, event_type=event_type)
 
+        if (
+            event_type in _MODEL_OUTPUT_EVENTS
+            and self._model is not None
+            and self._model_first_output_ms is None
+        ):
+            self._model_first_output_ms = round((time.monotonic() - self._model[1]) * 1000, 3)
+
         if event_type in {"text_delta", "message_delta"} and self.first_token_ms is None:
             self.first_token_ms = round(
                 (time.monotonic() - self.started_at) * 1000,
@@ -181,8 +234,13 @@ class TauTurnObserver:
             elif event_type.endswith(("end", "completed", "failed")):
                 self._finish_handoff(data, failed=event_type.endswith("failed"))
 
-        for field, value in _usage(data).items():
-            self.usage[field] = max(self.usage.get(field, 0), value)
+    def _count_usage(self, data: Mapping[str, Any]) -> dict[str, int]:
+        """Add the finished model call's usage to the turn's, and return the call's."""
+
+        usage = _usage(data)
+        for field, value in usage.items():
+            self.usage[field] = self.usage.get(field, 0) + value
+        return usage
 
     def _start_model(self) -> None:
         if self._model is not None:
@@ -191,6 +249,7 @@ class TauTurnObserver:
         attempt = self._next_model_attempt
         span = TraceSpan()
         self._model = (call_uid, time.monotonic(), attempt, span)
+        self._model_first_output_ms = None
         self.model_calls += 1
         safe_log(
             self.logger,
@@ -205,6 +264,15 @@ class TauTurnObserver:
             model_attempt=attempt,
         )
 
+    def _first_output_ms(self, data: Mapping[str, Any]) -> float | None:
+        """Return the finished call's time to first output, by Tau's clock when it gives one."""
+
+        timing = _nested_mapping(data, "message", "timing")
+        native = _first(timing, "timeToFirstOutputMs", "time_to_first_output_ms")
+        if isinstance(native, int | float) and not isinstance(native, bool):
+            return float(native)
+        return self._model_first_output_ms
+
     def _finish_model(self, data: Mapping[str, Any]) -> None:
         if self._model is None:
             self._start_model()
@@ -214,8 +282,7 @@ class TauTurnObserver:
             self._next_model_attempt,
             TraceSpan(),
         )
-        usage = _usage(data)
-        self.usage.update(usage)
+        usage = self._count_usage(data)
         model_duration_ms = round((time.monotonic() - started) * 1000, 3)
         safe_log(
             self.logger,
@@ -231,7 +298,7 @@ class TauTurnObserver:
             model_duration_ms=model_duration_ms,
             # A span's duration, under the name every terminal line gives it (ADR 0031).
             duration_ms=model_duration_ms,
-            model_first_token_ms=self.first_token_ms,
+            model_first_token_ms=self._first_output_ms(data),
             finish_reason=_bounded(_first(data, "stopReason", "stop_reason", "finish_reason")),
             provider_request_id=_bounded(_first(data, "provider_request_id", "response_id")),
             rate_limited=False,
@@ -295,6 +362,7 @@ class TauTurnObserver:
             model_attempt=attempt,
             model_duration_ms=model_duration_ms,
             duration_ms=model_duration_ms,
+            model_first_token_ms=self._first_output_ms(data),
             model_error_type=error_type,
             status_code=status_code,
             provider_request_id=_bounded(_first(data, "provider_request_id", "response_id")),
@@ -307,6 +375,7 @@ class TauTurnObserver:
             failure_uid=_bounded(data.get("failure_uid")),
             provider_failure_summary=_bounded(data.get("provider_failure_summary"), limit=256),
             outcome="rate_limited" if rate_limited else "failed",
+            **self._count_usage(data),
         )
         self._model = None
         self._next_model_attempt = attempt + 1 if retryable else 1
@@ -319,8 +388,6 @@ class TauTurnObserver:
 
     def _start_tool(self, data: Mapping[str, Any]) -> None:
         call_uid, name, category = self._tool_identity(data)
-        attempt = self._tool_attempts.get(name, 0) + 1
-        self._tool_attempts[name] = attempt
         target_system = _bounded(_first(data, "target_system", "targetSystem"))
         side_effect_class = _bounded(data.get("side_effect_class")) or "unknown"
         approval_required = bool(data.get("approval_required", False))
@@ -337,7 +404,6 @@ class TauTurnObserver:
             time.monotonic(),
             name,
             category,
-            attempt,
             target_system,
             side_effect_class,
             approval_required,
@@ -361,7 +427,6 @@ class TauTurnObserver:
             side_effect_class=side_effect_class,
             approval_required=approval_required,
             approval_outcome=approval_outcome,
-            tool_attempt=attempt,
         )
 
     def _finish_tool(self, data: Mapping[str, Any], *, event_type: str = "") -> None:
@@ -370,7 +435,6 @@ class TauTurnObserver:
             started,
             name,
             category,
-            attempt,
             target_system,
             side_effect_class,
             approval_required,
@@ -382,7 +446,6 @@ class TauTurnObserver:
                 time.monotonic(),
                 fallback_name,
                 fallback_category,
-                self._tool_attempts.get(fallback_name, 1),
                 None,
                 "unknown",
                 False,
@@ -393,10 +456,12 @@ class TauTurnObserver:
         error_type = _bounded(_first(data, "errorType", "error_type"))
         if not error_type and event_type:
             error_type = "TimeoutError" if "timeout" in event_type else "ToolError"
+        if not error_type and _first(data, "isError", "is_error") is True:
+            # Tau says only that the call failed, for a tool that raised, a call it blocked or
+            # aborted, and an unknown tool alike. The result's text is not read for a category.
+            error_type = "ToolError"
         outcome = "failed" if error_type else "success"
         retryable = error_type in {"TimeoutError", "ConnectionError"}
-        if not error_type:
-            self._tool_attempts.pop(name, None)
         safe_log(
             self.logger,
             "error" if error_type else "info",
@@ -410,7 +475,6 @@ class TauTurnObserver:
             side_effect_class=side_effect_class,
             approval_required=approval_required,
             approval_outcome=approval_outcome,
-            tool_attempt=attempt,
             result_size_bytes=_result_size(data),
             tool_error_type=error_type,
             retryable=retryable,
