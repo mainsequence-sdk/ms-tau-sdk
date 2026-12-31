@@ -10,6 +10,7 @@ Start with the [quickstart](./getting-started/quickstart.md), then use the focus
 - [Application tool time limits](./guides/application-tool-time-limits.md)
 - [Tickets from an Agent](./guides/tickets.md)
 - [Runtime and HTTP contract](./reference/runtime-contract.md)
+- [Agent telemetry contract](./reference/agent-telemetry.md)
 - [Troubleshooting](./reference/troubleshooting.md)
 - [Testing and release gates](./reference/testing.md)
 - [Python release process](./reference/releasing.md)

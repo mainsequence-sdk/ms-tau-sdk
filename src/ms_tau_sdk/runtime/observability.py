@@ -1,5 +1,8 @@
 """Content-free lifecycle instrumentation for translated Tau events.
 
+docs/reference/agent-telemetry.md is the versioned contract of these lines: a change to a field here
+is a change to it, and it says which ones need a new version.
+
 Each model call attempt, tool call and handoff is its own span, a child of the span it starts in,
 which is the turn's (ADR 0031). Its terminal line records it. A tool call's span is also the
 current span while the tool runs, so the platform, MCP and A2A calls the tool makes name it as
@@ -21,8 +24,8 @@ Two latencies are measured, each to a different first output:
 
 Token usage is read from the event that ends a model call, and from no other: Tau repeats a reply,
 its usage included, on the events that end the turn and the run. The call's terminal line carries
-that call's counts, and the turn's and the run's lines the sum over its calls. Counts are the
-provider's, a total included; none is worked out from the others.
+that call's counts, and the turn's and the run's lines the sum over its calls. Counts are Tau's,
+a total included: none is worked out from the others here.
 """
 
 from __future__ import annotations

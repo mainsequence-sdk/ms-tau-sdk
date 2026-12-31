@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **The Agent's log lines have a versioned contract.** Every `agent.*` lifecycle line now carries
+  `event_schema_version`, which is `1`. The new
+  [Agent telemetry contract](docs/reference/agent-telemetry.md) defines each event and field, how
+  the lines relate, what the times and token counts measure and leave out, which fields are safe
+  for monitoring, and which changes need a new version. It has example events for a direct chat, a
+  dispatched Task, several model calls, a model retry, a failed tool and a cancellation, and the
+  test suite holds real turns to it. No other field changed
+  ([#165](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/165)).
+- **Corrected: Tau works out some token counts.** The 3.0.12 documentation said that no count is
+  worked out from the others. The SDK works none out, but Tau subtracts cache reads and writes from
+  the input for some providers and adds up the total for some. The numbers did not change.
+
 ## 3.0.12 — 2026-12-31
 
 - **Tickets are assigned, and their attached records open through the ticket.** The platform's
