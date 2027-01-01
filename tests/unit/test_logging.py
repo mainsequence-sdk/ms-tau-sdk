@@ -562,7 +562,7 @@ async def test_cancelled_and_disconnected_requests_have_one_safe_terminal(capsys
     assert all(event["organization_environment_uid"] == "environment-1" for event in terminals)
 
 
-def test_tau_turn_observer_logs_model_tool_and_handoff_without_payloads(capsys):
+def test_tau_turn_observer_logs_model_and_tool_without_payloads(capsys):
     configure_logging("INFO", machine_sink=True, human_sink=False)
     observer = TauTurnObserver(provider="openai", model="controlled-model")
 
@@ -590,18 +590,6 @@ def test_tau_turn_observer_logs_model_tool_and_handoff_without_payloads(capsys):
     )
     observer.observe(
         TauRuntimeEvent(
-            type="handoff_started",
-            data={"source": "root", "target": "reviewer"},
-        )
-    )
-    observer.observe(
-        TauRuntimeEvent(
-            type="handoff_completed",
-            data={"source": "root", "target": "reviewer"},
-        )
-    )
-    observer.observe(
-        TauRuntimeEvent(
             type="message_end",
             data={
                 "message": {
@@ -621,8 +609,8 @@ def test_tau_turn_observer_logs_model_tool_and_handoff_without_payloads(capsys):
     assert "agent.model.completed" in names
     assert "agent.tool.started" in names
     assert "agent.tool.completed" in names
-    assert "agent.handoff.started" in names
-    assert "agent.handoff.completed" in names
+    # A handoff is a send to another Agent: tests/contract/test_agent_telemetry.py.
+    assert not [name for name in names if name.startswith("agent.handoff.")]
     assert observer.terminal_fields()["input_tokens"] == 7
     assert observer.terminal_fields()["tool_calls"] == 1
     assert "private output" not in json.dumps(events)
@@ -1082,41 +1070,6 @@ def test_calls_to_the_same_tool_are_never_reported_as_attempts_of_one_call(
     assert [ended[uid]["duration_ms"] for uid in ("t1", "t2")] == [duration_ms, duration_ms]
     assert observer.terminal_fields()["tool_calls"] == 2
     assert "private-" not in json.dumps(events)
-
-
-def test_tau_handoff_carries_session_correlation_and_allowlisted_reason(capsys):
-    configure_logging("INFO", machine_sink=True, human_sink=False)
-    observer = TauTurnObserver(provider="openai", model="controlled-model")
-
-    observer.observe(
-        TauRuntimeEvent(
-            type="handoff_started",
-            data={
-                "handoff_uid": "handoff-1",
-                "source": "supervisor",
-                "target": "reviewer",
-                "parent_session_uid": "session-parent",
-                "child_session_uid": "session-child",
-                "reason_code": "specialist",
-                "prompt": "private handoff instructions",
-            },
-        )
-    )
-    observer.observe(TauRuntimeEvent(type="handoff_failed", data={"handoff_uid": "handoff-1"}))
-
-    events = _json_events(capsys.readouterr().out)
-    handoffs = [event for event in events if event["event"].startswith("agent.handoff.")]
-    assert [event["event"] for event in handoffs] == [
-        "agent.handoff.started",
-        "agent.handoff.failed",
-    ]
-    for handoff in handoffs:
-        assert handoff["handoff_uid"] == "handoff-1"
-        assert handoff["parent_agent_session_uid"] == "session-parent"
-        assert handoff["child_agent_session_uid"] == "session-child"
-        assert handoff["handoff_reason_code"] == "specialist"
-    assert handoffs[1]["outcome"] == "failed"
-    assert "private handoff instructions" not in json.dumps(handoffs)
 
 
 async def test_request_context_binds_gateway_caller_identity(test_settings, asgi_client, capsys):

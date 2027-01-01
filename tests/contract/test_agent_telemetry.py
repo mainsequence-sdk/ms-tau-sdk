@@ -16,7 +16,7 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,6 +67,7 @@ from ms_tau_sdk.logging import (
     AGENT_LIFECYCLE_EVENTS,
     configure_logging,
 )
+from ms_tau_sdk.protocols.caller_context import outbound_headers
 from ms_tau_sdk.providers.factory import ProviderFactory, ProviderRuntime
 from ms_tau_sdk.runtime.events import translate_tau_event
 from ms_tau_sdk.runtime.manager import RUNTIME_CAPABILITIES, SessionRuntimeManager
@@ -80,11 +81,15 @@ EXAMPLES = ROOT / f"docs/reference/agent-telemetry/v{AGENT_EVENT_SCHEMA_VERSION}
 UPDATE = os.getenv("UPDATE_TELEMETRY_EXAMPLES") == "1"
 
 MODEL = "gpt-5.4"
+SEND = "mainsequence__a2a_send_message"
 SESSION_UID = "5e551011-0000-4000-8000-000000000001"
 AGENT_UID = "a9e27000-0000-4000-8000-000000000001"
 USER_UID = "05e20000-0000-4000-8000-000000000001"
 TASK_UID = "7a5c0000-0000-4000-8000-000000000001"
 DISPATCH_UID = "d15bac00-0000-4000-8000-000000000001"
+TARGET_AGENT_UID = "a9e27000-0000-4000-8000-000000000002"
+TARGET_SESSION_UID = "5e551011-0000-4000-8000-000000000002"
+TARGET_TASK_UID = "7a5c0000-0000-4000-8000-000000000002"
 DISPATCH_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 CALLER = {"X-Caller-Kind": "user", "X-User-UID": USER_UID, "X-Username": "someone"}
 
@@ -94,6 +99,8 @@ REPLY = "PRIVATE-REPLY nothing changed."
 FILE_TEXT = "PRIVATE-FILE-TEXT"
 FILE_NAME = "PRIVATE-FILE-NAME.txt"
 TOOL_ERROR = "PRIVATE-TOOL-ERROR"
+SENT = "PRIVATE-SENT-MESSAGE"
+ANSWER = "PRIVATE-ANSWER"
 MODEL_ERROR = "PRIVATE-MODEL-ERROR context length exceeded"
 PRIVATE = "PRIVATE-"
 
@@ -433,6 +440,9 @@ class HostedRuntime:
     manager: SessionRuntimeManager
     platform: Platform
     provider: ScriptedProvider
+    # The span each platform MCP call named as its parent, in order.
+    mcp_parents: list[str]
+    sessions: list[Any] = field(default_factory=list)
 
     async def chat(self) -> None:
         response = await self.http.post(
@@ -470,11 +480,64 @@ async def _dispatched_task(runtime: HostedRuntime) -> None:
         await runtime.platform.settled.wait()
 
 
+type Answer = mcp_types.CallToolResult | Exception | str
+
+
+def _refused_by_the_tool(text: str = TOOL_ERROR) -> mcp_types.CallToolResult:
+    return mcp_types.CallToolResult(
+        content=[mcp_types.TextContent(type="text", text=text)], is_error=True
+    )
+
+
+def _send(call_id: str, **arguments: str) -> AssistantMessage:
+    return _calls(
+        call_id, SEND, {"message": SENT, **arguments}, Usage(input=900, output=40, total_tokens=940)
+    )
+
+
+def _sent(**fields: str) -> mcp_types.CallToolResult:
+    """The platform's answer to a send the other Agent took."""
+
+    return mcp_types.CallToolResult(
+        content=[mcp_types.TextContent(type="text", text=ANSWER)],
+        structured_content={
+            "agent_uid": TARGET_AGENT_UID,
+            "agent_session_uid": TARGET_SESSION_UID,
+            "message_id": "message-1",
+            "message": ANSWER,
+            **fields,
+        },
+        is_error=False,
+    )
+
+
+def _not_sent(code: str, *, session_uid: str | None, agent_uid: str = TARGET_AGENT_UID) -> Answer:
+    """The platform's answer to a send that failed: an MCP error result, which Tau does not mark."""
+
+    return mcp_types.CallToolResult(
+        content=[mcp_types.TextContent(type="text", text=TOOL_ERROR)],
+        structured_content={
+            "status_code": 502,
+            "body": {
+                "code": code,
+                "detail": TOOL_ERROR,
+                "agent_uid": agent_uid,
+                "agent_session_uid": session_uid,
+                "message_id": "message-1",
+                "correlation_id": "correlation-1",
+            },
+        },
+        is_error=True,
+    )
+
+
 @dataclass(frozen=True)
 class Scenario:
     replies: Callable[[], list[Reply]]
     drive: Callable[[HostedRuntime], Awaitable[None]] = _finished_chat
     history: Callable[[], SessionEntryList] = lambda: SessionEntryList(entries=[], next_sequence=0)
+    # What the platform's MCP tools answer, one for each call.
+    answers: Callable[[], list[Answer]] = list
 
 
 SCENARIOS = {
@@ -525,7 +588,51 @@ SCENARIOS = {
                 Usage(input=1300, output=30, total_tokens=1330),
             ),
             _says(Usage(input=1400, output=50, total_tokens=1450)),
-        ]
+        ],
+        answers=lambda: [_refused_by_the_tool()],
+    ),
+    "handoff": Scenario(
+        lambda: [
+            _send(
+                "call_1",
+                agent_uid=TARGET_AGENT_UID,
+                handle_unique_id="review",
+                response_kind="message",
+            ),
+            _send(
+                "call_2",
+                agent_uid=TARGET_AGENT_UID,
+                agent_session_uid=TARGET_SESSION_UID,
+                response_kind="task",
+                completion_policy="poll",
+            ),
+            _says(Usage(input=1400, output=50, total_tokens=1450)),
+        ],
+        answers=lambda: [
+            _sent(response_kind="message"),
+            _sent(response_kind="task", task_uid=TARGET_TASK_UID),
+        ],
+    ),
+    "failed-handoff": Scenario(
+        lambda: [
+            _send(
+                "call_1",
+                agent_uid=TARGET_AGENT_UID,
+                handle_unique_id="review",
+                response_kind="message",
+            ),
+            _send(
+                "call_2",
+                agent_uid=TARGET_AGENT_UID,
+                handle_unique_id="review",
+                response_kind="message",
+            ),
+            _says(Usage(input=1400, output=50, total_tokens=1450)),
+        ],
+        answers=lambda: [
+            _not_sent("a2a_response_kind_unsupported", session_uid=None),
+            _not_sent("a2a_transport_outcome_ambiguous", session_uid=TARGET_SESSION_UID),
+        ],
     ),
     "cancellation": Scenario(lambda: [UNTIL_STOPPED], drive=_stopped_chat),
 }
@@ -560,21 +667,26 @@ def run_scenario(
         manager = SessionRuntimeManager(
             settings=settings, backend=platform.client, providers=providers
         )
+        answers = scenario.answers()
+        mcp_parents: list[str] = []
+
+        async def call_tool(*_arguments: Any, **_options: Any) -> mcp_types.CallToolResult:
+            mcp_parents.append(outbound_headers()["traceparent"].split("-")[2])
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, str):
+                await asyncio.Event().wait()
+            return answer
+
         mcp = SimpleNamespace(
-            tools=(
-                mcp_types.Tool(
-                    name="report.read",
-                    description="Read a report.",
-                    input_schema={"type": "object", "properties": {}},
-                ),
+            tools=tuple(
+                mcp_types.Tool(name=tool, input_schema={"type": "object", "properties": {}})
+                for tool in ("report.read", "a2a.send_message")
             ),
             resources=(),
             aclose=AsyncMock(),
-            call_tool=AsyncMock(
-                return_value=mcp_types.CallToolResult(
-                    content=[mcp_types.TextContent(type="text", text=TOOL_ERROR)], is_error=True
-                )
-            ),
+            call_tool=call_tool,
         )
         monkeypatch.setattr(
             "ms_tau_sdk.runtime.manager.MainSequenceMCPClient.connect", AsyncMock(return_value=mcp)
@@ -588,8 +700,9 @@ def run_scenario(
         )
         app = create_app(settings, services_factory=lambda _settings: services)
         async with asgi_client(app, lifespan=True) as http:
-            runtime = HostedRuntime(http, manager, platform, provider)
+            runtime = HostedRuntime(http, manager, platform, provider, mcp_parents)
             await scenario.drive(runtime)
+            runtime.sessions = list(manager._runtimes.values())
         return _lifecycle_lines(capsys.readouterr().out), runtime
 
     return run
@@ -608,6 +721,7 @@ IDS = {
     "agent_run_uid",
     "turn_uid",
     "model_call_uid",
+    "handoff_uid",
     "runtime_instance_uid",
 }
 # Measurements and facts of the process: another run has others of the same type.
@@ -683,6 +797,197 @@ async def test_taus_own_requests_are_in_no_line_and_no_total(run_scenario: RunSc
     assert turn["total_tokens"] == 21080
     calls = [line for line in lines if line["event"] == "agent.model.started"]
     assert [call["model_attempt"] for call in calls] == [1, 1]
+
+
+# --- Handoffs -----------------------------------------------------------------------------------
+
+
+def _one_send(answer: Answer, **arguments: str) -> Scenario:
+    return Scenario(
+        lambda: [_send("call_1", **arguments), _says(Usage(input=9, output=1, total_tokens=10))],
+        answers=lambda: [answer],
+    )
+
+
+TO_A_HANDLE = {
+    "agent_uid": TARGET_AGENT_UID,
+    "handle_unique_id": "review",
+    "response_kind": "message",
+}
+
+
+def _handoff_lines(lines: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    [started, ended] = [line for line in lines if line["event"].startswith("agent.handoff.")]
+    assert started["event"] == "agent.handoff.started"
+    for line in (started, ended):
+        _assert_follows_the_reference(line)
+        # The Agent and session that hand over are the turn's own.
+        assert line["source_agent_uid"] == line["agent_uid"] == AGENT_UID
+        assert line["parent_agent_session_uid"] == line["agent_session_uid"] == SESSION_UID
+    for shared in ("handoff_uid", "tool_call_uid", "span_id", "parent_span_id"):
+        assert started[shared] == ended[shared]
+    assert PRIVATE not in json.dumps(lines)
+    return started, ended
+
+
+async def test_a_handoff_is_the_span_between_its_tool_call_and_the_other_agents_work(
+    run_scenario: RunScenario,
+) -> None:
+    lines, runtime = await run_scenario(SCENARIOS["handoff"])
+
+    tools = [line for line in lines if line["event"] == "agent.tool.completed"]
+    handoffs = [line for line in lines if line["event"] == "agent.handoff.completed"]
+    [turn] = [line for line in lines if line["event"] == "agent.turn.completed"]
+    assert len(tools) == len(handoffs) == turn["handoffs"] == turn["tool_calls"] == 2
+    for tool, handoff in zip(tools, handoffs, strict=True):
+        assert handoff["tool_call_uid"] == tool["tool_call_uid"]
+        assert handoff["parent_span_id"] == tool["span_id"]
+        assert tool["parent_span_id"] == turn["span_id"]
+    # The call to the platform, and so all the other Agent does, hangs from the handoff.
+    assert runtime.mcp_parents == [handoff["span_id"] for handoff in handoffs]
+    assert len({handoff["handoff_uid"] for handoff in handoffs}) == 2
+
+
+@pytest.mark.parametrize(
+    ("arguments", "answer", "known_at_start", "known_at_end"),
+    [
+        (
+            TO_A_HANDLE,
+            _sent(response_kind="message"),
+            (TARGET_AGENT_UID, None, None),
+            (TARGET_AGENT_UID, TARGET_SESSION_UID, None),
+        ),
+        (
+            {"task_uid": TARGET_TASK_UID, "response_kind": "task", "completion_policy": "poll"},
+            _sent(response_kind="task", task_uid=TARGET_TASK_UID),
+            (None, None, TARGET_TASK_UID),
+            (TARGET_AGENT_UID, TARGET_SESSION_UID, TARGET_TASK_UID),
+        ),
+        (
+            # The platform names no Agent for a Task it could not read.
+            {"task_uid": TARGET_TASK_UID, "response_kind": "task", "completion_policy": "poll"},
+            _not_sent("a2a_task_not_found", session_uid=None, agent_uid=""),
+            (None, None, TARGET_TASK_UID),
+            (None, None, TARGET_TASK_UID),
+        ),
+        (
+            # A model writes the arguments: what is no UUID is never logged as one.
+            {**TO_A_HANDLE, "agent_uid": "PRIVATE-the reviewer"},
+            _refused_by_the_tool(),
+            (None, None, None),
+            (None, None, None),
+        ),
+    ],
+    ids=["a new session", "an existing Task", "an unreadable Task", "an invented Agent"],
+)
+async def test_a_handoff_names_the_receiver_as_far_as_it_is_known(
+    run_scenario: RunScenario,
+    arguments: dict[str, str],
+    answer: Answer,
+    known_at_start: tuple[str | None, ...],
+    known_at_end: tuple[str | None, ...],
+) -> None:
+    lines, _runtime = await run_scenario(_one_send(answer, **arguments))
+
+    receiver = ("target_agent_uid", "child_agent_session_uid", "child_task_uid")
+    started, ended = _handoff_lines(lines)
+    assert tuple(started[name] for name in receiver) == known_at_start
+    assert tuple(ended[name] for name in receiver) == known_at_end
+
+
+@pytest.mark.parametrize(
+    ("arguments", "answer", "tool_event", "outcome", "code"),
+    [
+        (
+            TO_A_HANDLE,
+            _not_sent("a2a_runtime_submission_blocked", session_uid=TARGET_SESSION_UID),
+            "agent.tool.completed",
+            "failed",
+            "a2a_runtime_submission_blocked",
+        ),
+        (TO_A_HANDLE, _refused_by_the_tool(), "agent.tool.completed", "failed", None),
+        (
+            TO_A_HANDLE,
+            _not_sent("PRIVATE-free text", session_uid=None),
+            "agent.tool.completed",
+            "failed",
+            None,
+        ),
+        (
+            TO_A_HANDLE,
+            _not_sent("a2a_transport_outcome_ambiguous", session_uid=TARGET_SESSION_UID),
+            "agent.tool.completed",
+            "unknown",
+            "a2a_transport_outcome_ambiguous",
+        ),
+        # Raised after the runtime passed the call on: the work may have arrived.
+        (TO_A_HANDLE, TimeoutError(TOOL_ERROR), "agent.tool.failed", "unknown", None),
+        # Raised before: the runtime refuses the arguments, so nothing was sent.
+        (
+            {**TO_A_HANDLE, "completion_policy": "poll"},
+            TimeoutError("never called"),
+            "agent.tool.failed",
+            "failed",
+            None,
+        ),
+    ],
+    ids=["refused", "no code", "no safe code", "answer lost", "raised", "never sent"],
+)
+async def test_a_failed_send_is_a_failed_handoff_and_says_whether_it_may_have_arrived(
+    run_scenario: RunScenario,
+    arguments: dict[str, str],
+    answer: Answer,
+    tool_event: str,
+    outcome: str,
+    code: str | None,
+) -> None:
+    lines, runtime = await run_scenario(_one_send(answer, **arguments))
+
+    _started, ended = _handoff_lines(lines)
+    assert ended["event"] == "agent.handoff.failed"
+    assert (ended["handoff_outcome"], ended["outcome"]) == (outcome, "failed")
+    assert ended["error_code"] == code
+    assert ended["level"] == "warning"
+    # The send's own tool call line stays what it was.
+    [tool] = [line for line in lines if line["event"] in {"agent.tool.completed", tool_event}]
+    assert tool["event"] == tool_event
+    [turn] = [line for line in lines if line["event"] == "agent.turn.completed"]
+    assert turn["handoffs"] == 1
+    # Nothing is left for a later turn to read.
+    [session] = runtime.sessions
+    assert session.unanswered_sends == set()
+
+
+async def test_a_send_that_outlives_its_turn_leaves_a_handoff_without_a_terminal_line(
+    run_scenario: RunScenario,
+) -> None:
+    lines, _runtime = await run_scenario(
+        _one_send(UNTIL_STOPPED, **TO_A_HANDLE), turn_timeout_seconds=0.3
+    )
+
+    assert [line["event"] for line in lines][-5:] == [
+        "agent.model.completed",
+        "agent.tool.started",
+        "agent.handoff.started",
+        "agent.turn.failed",
+        "agent.run.failed",
+    ]
+    for line in lines:
+        _assert_follows_the_reference(line)
+    # The open spans end with the turn: its lines and the run's are in their own.
+    assert lines[-2]["parent_span_id"] == lines[-1]["span_id"]
+    assert lines[-2]["handoffs"] == 1
+
+
+async def test_a_turn_without_a_send_writes_no_handoff_line(run_scenario: RunScenario) -> None:
+    lines, _runtime = await run_scenario(SCENARIOS["failed-tool"])
+
+    assert not [line for line in lines if line["event"].startswith("agent.handoff.")]
+    [turn] = [line for line in lines if line["event"] == "agent.turn.completed"]
+    assert (turn["tool_calls"], turn["handoffs"]) == (2, 0)
+
+
+# --- Turns that are torn down -------------------------------------------------------------------
 
 
 async def _disconnected(runtime: HostedRuntime) -> None:

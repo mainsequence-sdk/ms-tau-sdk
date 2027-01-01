@@ -81,6 +81,9 @@ class MCPToolPolicy:
     the messages the model sees. The hooks let a connection exclude tools, reshape an input schema,
     check arguments before a call, and attach private metadata the model never sees. The private
     metadata is computed for each call, so that it reflects the turn that makes it.
+    ``on_unanswered`` is told the tool and the tool call id of a call that was passed to the
+    connection and raised: whether the server did the work is then unknown, and Tau keeps only the
+    error's text.
     """
 
     prefix: str
@@ -89,6 +92,7 @@ class MCPToolPolicy:
     input_schema: Callable[[types.Tool], Mapping[str, JSONValue]] | None = None
     check_arguments: Callable[[str, Mapping[str, JSONValue]], None] | None = None
     private_meta: Callable[[types.Tool], Mapping[str, JSONValue] | None] | None = None
+    on_unanswered: Callable[[str, str], None] | None = None
     resource_tool_description: str | None = None
 
 
@@ -177,7 +181,7 @@ def _create_tool(
         signal: ToolCancellationToken | None = None,
         on_update: ToolUpdateCallback | None = None,
     ) -> AgentToolResult:
-        del tool_call_id, on_update
+        del on_update
         if signal is not None and signal.is_cancelled():
             return AgentToolResult(
                 content=[TextContent(text=f"{display_name} MCP tool call was cancelled.")],
@@ -191,7 +195,12 @@ def _create_tool(
             call_options["meta"] = dict(private_meta)
         if timeout_seconds is not None:
             call_options["timeout_seconds"] = timeout_seconds
-        result = await client.call_tool(canonical_name, dict(arguments), **call_options)
+        try:
+            result = await client.call_tool(canonical_name, dict(arguments), **call_options)
+        except Exception:
+            if policy.on_unanswered is not None:
+                policy.on_unanswered(canonical_name, tool_call_id)
+            raise
         return mcp_tool_result(
             canonical_name=canonical_name,
             result=result,

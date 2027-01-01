@@ -3,10 +3,19 @@
 docs/reference/agent-telemetry.md is the versioned contract of these lines: a change to a field here
 is a change to it, and it says which ones need a new version.
 
-Each model call attempt, tool call and handoff is its own span, a child of the span it starts in,
-which is the turn's (ADR 0031). Its terminal line records it. A tool call's span is also the
-current span while the tool runs, so the platform, MCP and A2A calls the tool makes name it as
-their parent. A model call's span names nothing: model calls carry no caller context.
+Each model call attempt, tool call and handoff is its own span, a child of the span it starts in
+(ADR 0031). Its terminal line records it. A model or tool call starts in the turn's span. A tool
+call's span is also the current span while the tool runs, so the platform and MCP calls the tool
+makes name it as their parent. A model call's span names nothing: model calls carry no caller
+context.
+
+A handoff is an ``a2a.send_message`` tool call, the one place where this runtime gives work to
+another agent: Tau has no handoff events. It has lines of its own beside the tool call's. Its span
+is the tool call's child and the current one while the send runs, so the send's request to the
+platform names the handoff as its parent. Its outcome says what became of the send, not of the
+work. The platform answers a failed send with an error result, which Tau does not mark, so the
+result's own flag is read too, and a send whose answer was lost is ``unknown``. The ids come from
+the call's arguments, which a model wrote, and from its result; only a UUID is taken for one.
 
 A tool call's lines carry no attempt number. Tau does not retry a tool: a second call to the same
 tool is a new call the model chose to make, and Tau's events name no earlier call it repeats.
@@ -31,14 +40,17 @@ a total included: none is worked out from the others here.
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
 
 from ms_tau_sdk.logging import TraceSpan, safe_log
+from ms_tau_sdk.tools.mainsequence_mcp import A2A_SEND_TAU_TOOL
 
 from .events import TauRuntimeEvent
 from .failures import (
@@ -59,6 +71,10 @@ _MODEL_OUTPUT_EVENTS = frozenset(
         "toolcall_start",
     }
 )
+
+# The platform's code for a send whose answer was lost: the other agent may have run it.
+_AMBIGUOUS_SEND = "a2a_transport_outcome_ambiguous"
+_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,127}")
 
 
 def _bounded(value: object, *, limit: int = 128) -> str | None:
@@ -81,6 +97,49 @@ def _nested_mapping(value: object, *names: str) -> Mapping[str, Any]:
             return {}
         current = current.get(name)
     return current if isinstance(current, Mapping) else {}
+
+
+def _uuid(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _HandoffTarget:
+    """Who receives the work, as far as it is known."""
+
+    agent_uid: str | None
+    session_uid: str | None
+    task_uid: str | None
+
+    @classmethod
+    def named_by(cls, fields: Mapping[str, Any]) -> _HandoffTarget:
+        """Read a send's arguments or its result, which use the same names."""
+
+        return cls(
+            agent_uid=_uuid(fields.get("agent_uid")),
+            session_uid=_uuid(fields.get("agent_session_uid")),
+            task_uid=_uuid(fields.get("task_uid")),
+        )
+
+    def completed_by(self, other: _HandoffTarget) -> _HandoffTarget:
+        return _HandoffTarget(
+            agent_uid=other.agent_uid or self.agent_uid,
+            session_uid=other.session_uid or self.session_uid,
+            task_uid=other.task_uid or self.task_uid,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Handoff:
+    uid: str
+    started: float
+    target: _HandoffTarget
+    span: TraceSpan
 
 
 def _usage(data: Mapping[str, Any]) -> dict[str, int]:
@@ -131,9 +190,21 @@ def _result_size(data: Mapping[str, Any]) -> int | None:
 class TauTurnObserver:
     """Translate Tau's event stream into canonical safe lifecycle events."""
 
-    def __init__(self, *, provider: str, model: str) -> None:
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        agent_uid: str | None = None,
+        session_uid: str | None = None,
+        unanswered_sends: set[str] | None = None,
+    ) -> None:
         self.provider = _bounded(provider) or "unknown"
         self.model = _bounded(model) or "unknown"
+        # The turn's own Agent and session, which hand work over.
+        self.agent_uid = agent_uid
+        self.session_uid = session_uid
+        self._unanswered_sends = unanswered_sends if unanswered_sends is not None else set()
         self.logger = structlog.get_logger("ms_tau_sdk.agent_lifecycle")
         self.started_at = time.monotonic()
         self.first_token_ms: float | None = None
@@ -153,10 +224,8 @@ class TauTurnObserver:
         ] = {}
         # The one tool call whose span is current. Tau runs a turn's tool calls one at a time.
         self._current_tool: str | None = None
-        self._handoffs: dict[
-            str,
-            tuple[float, str, str, str | None, str | None, str, TraceSpan],
-        ] = {}
+        # Each open send's handoff, by its tool call.
+        self._handoffs: dict[str, _Handoff] = {}
 
     def observe(self, event: TauRuntimeEvent) -> None:
         event_type = event.type.lower()
@@ -230,12 +299,6 @@ class TauTurnObserver:
             self._finish_tool(data)
         elif event_type in {"tool_execution_error", "tool_error", "tool_failed", "tool_timeout"}:
             self._finish_tool(data, event_type=event_type)
-
-        if "handoff" in event_type or "subagent" in event_type:
-            if event_type.endswith(("start", "started")):
-                self._start_handoff(data)
-            elif event_type.endswith(("end", "completed", "failed")):
-                self._finish_handoff(data, failed=event_type.endswith("failed"))
 
     def _count_usage(self, data: Mapping[str, Any]) -> dict[str, int]:
         """Add the finished model call's usage to the turn's, and return the call's."""
@@ -431,6 +494,8 @@ class TauTurnObserver:
             approval_required=approval_required,
             approval_outcome=approval_outcome,
         )
+        if name == A2A_SEND_TAU_TOOL:
+            self._start_handoff(call_uid, data)
 
     def _finish_tool(self, data: Mapping[str, Any], *, event_type: str = "") -> None:
         call_uid, fallback_name, fallback_category = self._tool_identity(data)
@@ -463,6 +528,7 @@ class TauTurnObserver:
             # Tau says only that the call failed, for a tool that raised, a call it blocked or
             # aborted, and an unknown tool alike. The result's text is not read for a category.
             error_type = "ToolError"
+        self._finish_handoff(call_uid, data, tool_error_type=error_type)
         outcome = "failed" if error_type else "success"
         retryable = error_type in {"TimeoutError", "ConnectionError"}
         safe_log(
@@ -489,91 +555,90 @@ class TauTurnObserver:
             self._current_tool = None
             span.close()
 
-    def _start_handoff(self, data: Mapping[str, Any]) -> None:
-        handoff_uid = _bounded(data.get("handoff_uid")) or str(uuid.uuid4())
-        source = _bounded(_first(data, "source_agent_uid", "source")) or "tau"
-        target = _bounded(_first(data, "target_agent_uid", "target")) or "subagent"
-        parent_session = _bounded(_first(data, "parent_agent_session_uid", "parent_session_uid"))
-        child_session = _bounded(_first(data, "child_agent_session_uid", "child_session_uid"))
-        requested_reason = _bounded(_first(data, "handoff_reason_code", "reason_code"))
-        handoff_reason = (
-            requested_reason
-            if requested_reason in {"delegation", "specialist", "supervisor", "retry"}
-            else "tau_subagent_event"
+    def _handoff_fields(
+        self, call_uid: str, handoff: _Handoff, target: _HandoffTarget
+    ) -> dict[str, Any]:
+        return {
+            **handoff.span.log_fields,
+            "handoff_uid": handoff.uid,
+            "tool_call_uid": call_uid,
+            "source_agent_uid": self.agent_uid,
+            "target_agent_uid": target.agent_uid,
+            "parent_agent_session_uid": self.session_uid,
+            "child_agent_session_uid": target.session_uid,
+            "child_task_uid": target.task_uid,
+            "handoff_reason_code": "delegation",
+        }
+
+    def _start_handoff(self, call_uid: str, data: Mapping[str, Any]) -> None:
+        # Created while the tool call's span is the current one, so it is that span's child.
+        handoff = _Handoff(
+            uid=str(uuid.uuid4()),
+            started=time.monotonic(),
+            target=_HandoffTarget.named_by(_nested_mapping(data, "args")),
+            span=TraceSpan(),
         )
-        span = TraceSpan()
-        self._handoffs[handoff_uid] = (
-            time.monotonic(),
-            source,
-            target,
-            parent_session,
-            child_session,
-            handoff_reason,
-            span,
-        )
+        self._handoffs[call_uid] = handoff
+        if self._current_tool == call_uid:
+            handoff.span.open()
         self.handoffs += 1
         safe_log(
             self.logger,
             "info",
             "agent.handoff.started",
             message="Agent handoff started",
-            **span.log_fields,
-            handoff_uid=handoff_uid,
-            source_agent_uid=source,
-            target_agent_uid=target,
-            parent_agent_session_uid=parent_session,
-            child_agent_session_uid=child_session,
-            handoff_reason_code=handoff_reason,
+            **self._handoff_fields(call_uid, handoff, handoff.target),
         )
 
-    def _finish_handoff(self, data: Mapping[str, Any], *, failed: bool) -> None:
-        handoff_uid = _bounded(data.get("handoff_uid"))
-        if handoff_uid is None:
-            source = _bounded(_first(data, "source_agent_uid", "source")) or "tau"
-            target = _bounded(_first(data, "target_agent_uid", "target")) or "subagent"
-            handoff_uid = next(
-                (
-                    uid
-                    for uid, (
-                        _started,
-                        candidate_source,
-                        candidate_target,
-                        _parent_session,
-                        _child_session,
-                        _reason,
-                        _span,
-                    ) in reversed(self._handoffs.items())
-                    if candidate_source == source and candidate_target == target
-                ),
-                None,
-            )
-        if handoff_uid is None or handoff_uid not in self._handoffs:
-            self._start_handoff(data)
-            handoff_uid = next(reversed(self._handoffs))
-        started, source, target, parent_session, child_session, handoff_reason, span = (
-            self._handoffs.pop(handoff_uid)
+    def _finish_handoff(
+        self, call_uid: str, data: Mapping[str, Any], *, tool_error_type: str | None
+    ) -> None:
+        handoff = self._handoffs.pop(call_uid, None)
+        if handoff is None:
+            return
+        handoff.span.close()
+        raw_call_id = str(_first(data, "toolCallId", "tool_call_id", "id"))
+        unanswered = raw_call_id in self._unanswered_sends
+        self._unanswered_sends.discard(raw_call_id)
+
+        details = _nested_mapping(data, "result", "details")
+        answer = _nested_mapping(details, "structured_content")
+        # The platform puts a failure's fields, its code included, in the answer's body.
+        answer = _nested_mapping(answer, "body") or answer
+        code = answer.get("code")
+        failed = tool_error_type is not None or details.get("is_error") is not False
+        outcome = (
+            "completed"
+            if not failed
+            else "unknown"
+            if unanswered or code == _AMBIGUOUS_SEND
+            else "failed"
         )
         safe_log(
             self.logger,
             "warning" if failed else "info",
-            "agent.handoff.completed" if not failed else "agent.handoff.failed",
-            message="Agent handoff completed" if not failed else "Agent handoff failed",
-            **span.log_fields,
-            handoff_uid=handoff_uid,
-            source_agent_uid=source,
-            target_agent_uid=target,
-            parent_agent_session_uid=parent_session,
-            child_agent_session_uid=child_session,
-            handoff_reason_code=handoff_reason,
-            handoff_outcome="failed" if failed else "completed",
+            "agent.handoff.failed" if failed else "agent.handoff.completed",
+            message="Agent handoff failed" if failed else "Agent handoff completed",
+            **self._handoff_fields(
+                call_uid,
+                handoff,
+                handoff.target.completed_by(_HandoffTarget.named_by(answer)),
+            ),
+            handoff_outcome=outcome,
+            error_code=(
+                code if failed and isinstance(code, str) and _ERROR_CODE.fullmatch(code) else None
+            ),
             outcome="failed" if failed else "success",
-            duration_ms=round((time.monotonic() - started) * 1000, 3),
+            duration_ms=round((time.monotonic() - handoff.started) * 1000, 3),
         )
 
     def close(self) -> None:
-        """End the span of a tool call that never finished, when the turn ends."""
+        """End the spans of a tool call that never finished, when the turn ends."""
 
         if self._current_tool is not None:
+            handoff = self._handoffs.get(self._current_tool)
+            if handoff is not None:
+                handoff.span.close()
             entry = self._tools.get(self._current_tool)
             self._current_tool = None
             if entry is not None:

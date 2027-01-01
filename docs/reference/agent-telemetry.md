@@ -35,17 +35,18 @@ versioned here.
 | `agent.tool.started` | A tool call starts | No |
 | `agent.tool.completed` | A tool call ended, and Tau does not mark it as failed | Yes |
 | `agent.tool.failed` | A tool call ended, and Tau marks it as failed | Yes |
-| `agent.handoff.started` | Not written today; see [Handoffs](#handoffs) | No |
-| `agent.handoff.completed` | Not written today | Yes |
-| `agent.handoff.failed` | Not written today | Yes |
+| `agent.handoff.started` | The Agent sends work to another Agent; see [Handoffs](#handoffs) | No |
+| `agent.handoff.completed` | The send was answered or accepted | Yes |
+| `agent.handoff.failed` | The send failed, or its answer was lost | Yes |
 
 A run has one turn. Their terminal lines are two records of the same work and carry the same
-values, except for their span ids.
+measurements.
 
 **A started line can be the last one.** Do not wait for a terminal line without a limit:
 
-- When a turn reaches its time limit, or its client disconnects, a model call or tool call that is
-  open then writes no terminal line. The turn and the run do.
+- When a turn reaches its time limit, or its client disconnects, a model call, tool call or handoff
+  that is open then writes no terminal line. The turn and the run do. Whether the work of such a
+  handoff arrived is unknown.
 - When the process is killed, no terminal line is written at all.
 - When a session fails to load, `agent.run.accepted` is the only line.
 
@@ -101,7 +102,7 @@ values, except for their span ids.
 | `first_token_ms` | number or null | terminal | safe | From the run's start to the turn's first text, with the calls before it included. Null when the turn wrote no text |
 | `model_calls` | integer | terminal | safe | How many model calls started |
 | `tool_calls` | integer | terminal | safe | How many tool calls started |
-| `handoffs` | integer | terminal | safe | Always 0 today, also for an Agent that delegated; see [Handoffs](#handoffs) |
+| `handoffs` | integer | terminal | safe | How many sends to another Agent started, failed ones included; see [Handoffs](#handoffs) |
 | `input_tokens` | integer | terminal, optional | safe | The turn's total; see [Token usage](#token-usage) |
 | `output_tokens` | integer | terminal, optional | safe | The turn's total |
 | `cached_input_tokens` | integer | terminal, optional | safe | The turn's total |
@@ -169,27 +170,48 @@ values, except for their span ids.
 
 ### Handoffs
 
-These lines are defined, and nothing that runs today writes them: they wait for handoff events that
-Tau does not have. An Agent that sends work to another writes the lines of its
-`mainsequence__a2a_send_message` tool call and no handoff line. So `handoffs` is 0 for every turn,
-and **0 does not mean that the Agent delegated nothing**. Do not use these lines or that count for
-delegation analytics until
-[issue 166](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/166) is done. The fields are
-listed so that the names are reserved. Because no line has them yet, the issue may change their
-types and meanings within version 1; the rules in [What can change](#what-can-change) apply to them
-once the runtime writes them.
+A handoff is work an Agent sends to another with the platform's `a2a.send_message` tool, which the
+model calls as `mainsequence__a2a_send_message`. Each send has the two lines of its tool call and
+two of its own, with the same `tool_call_uid`.
 
 | Field | Type | On | Use | Meaning |
 | --- | --- | --- | --- | --- |
-| `handoff_uid` | string | all | identifier | The handoff |
-| `source_agent_uid` | string | all | identifier | The Agent that hands over |
-| `target_agent_uid` | string | all | identifier | The Agent that receives |
-| `parent_agent_session_uid` | string or null | all | identifier | The session that hands over |
+| `handoff_uid` | string | all | identifier | The handoff, the same on its two lines |
+| `tool_call_uid` | string | all | identifier | The tool call that sends; see [Tool calls](#tool-calls) |
+| `source_agent_uid` | string or null | all | identifier | The Agent that hands over, which is the line's `agent_uid` |
+| `target_agent_uid` | string or null | all | identifier | The Agent that receives |
+| `parent_agent_session_uid` | string or null | all | identifier | The session that hands over, which is the line's `agent_session_uid` |
 | `child_agent_session_uid` | string or null | all | identifier | The session that receives |
-| `handoff_reason_code` | string | all | safe | Why |
-| `handoff_outcome` | string | terminal | safe | `completed` or `failed` |
-| `outcome` | string | terminal | safe | `success` or `failed` |
-| `duration_ms` | number | terminal | safe | From the handoff's start to its end |
+| `child_task_uid` | string or null | all | identifier | The Task the work was sent as. Null on a completed handoff that was a Message |
+| `handoff_reason_code` | string | all | safe | `delegation`. An open set |
+| `handoff_outcome` | string | terminal | safe | What became of the send: `completed`, `failed` or `unknown` |
+| `outcome` | string | terminal | safe | `success` or `failed`. An `unknown` handoff is `failed` |
+| `error_code` | string or null | terminal | safe | The platform's code for the failure, an open set. Null on success, and when it gave none |
+| `duration_ms` | number | terminal | safe | From the send's start to its answer. For a Message that includes the other Agent's turn |
+
+**The receiver can be known only at the end.** An id that is not known is null, never a
+placeholder. A send to a handle names the Agent and learns the session from the answer. A send to
+an existing Task names only the Task. Read the receiver from the terminal line.
+
+**What the outcome proves** is about the send, and not about the work:
+
+- `completed`: the other Agent answered the Message, or accepted the Task. An accepted Task is not a
+  finished one. Follow the Task, or the other Agent's own lines, for how the work ended.
+- `failed`: the send did not succeed. It does not prove that the other Agent did nothing: with
+  `a2a_message_limit_exceeded`, for example, it took the Message and did not answer in time.
+- `unknown`: the answer was lost, and the work may have arrived. Either the platform says so, with
+  `a2a_transport_outcome_ambiguous`, or the runtime's own call to the platform raised after it was
+  passed on, for example at its time limit. Look before sending the work again.
+
+**The tool call's line says something else.** A send that the platform refuses is
+`agent.handoff.failed` and also `agent.tool.completed`, because Tau does not mark an error result
+as a failure; see [Failures](#failures). Count failed sends from the handoff lines.
+
+**Follow the work by these ids, and not by the trace.** Whether the other Agent's lines share the
+send's `trace_id` is up to the platform.
+
+**What is not a handoff.** Reading, waiting for or cancelling a Task, and the calls that project
+code makes itself.
 
 ### Context of the request or Task
 
@@ -247,7 +269,9 @@ turn was started and where the runtime is hosted. All are optional.
 | A request | Its run | `request_id`. In detached work, such as a dispatched Task, it is null and `origin_request_id` names the request that started the work |
 | A session | Its runs | `agent_session_uid` |
 | A run | Its turn | `agent_run_uid` and `turn_uid`, both on every line of the two |
-| A turn | Its model and tool calls | `turn_uid` |
+| A turn | Its model calls, tool calls and handoffs | `turn_uid` |
+| A tool call | Its handoff, if it sends | `tool_call_uid`. The handoff's span is the tool call's child |
+| A handoff | The other Agent's work | `child_agent_session_uid` is the `agent_session_uid` of the other Agent's lines, and `child_task_uid` their `task_uid` |
 | A Task | Its turns | `task_uid` |
 | A Task attempt | Its turn | Not on the lines. The platform's record of the attempt holds the `turn_uid` |
 | A span | The span it is in | `parent_span_id`; see [Distributed tracing](./runtime-contract.md#distributed-tracing) |
@@ -280,8 +304,9 @@ failed turns from the turn lines.
   aborted or for an unknown tool. `tool_error_type` is `ToolError` for all of them. A tool call that
   was cancelled is not told apart from one that failed.
 - **A failure Tau does not mark is logged as `agent.tool.completed`.** An MCP tool that answers with
-  an error result is one: this covers the Main Sequence platform's tools, A2A sends included, and
-  the tools of declared applications. The failure rate from these lines is a lower limit.
+  an error result is one: this covers the Main Sequence platform's tools and the tools of declared
+  applications. The failure rate from these lines is a lower limit. Only an A2A send is read
+  further: its [handoff](#handoffs) line says that it failed.
 - **Cancellation.** A turn the user stops is `agent.turn.cancelled`, with `error_type`
   `AssistantAborted`. A turn whose client disconnected has `CancelledError`.
 - **Error text is never on these lines.** Failures are named by kind.
@@ -380,4 +405,6 @@ provider and a stand-in for the platform. The ids name nothing.
 | [`multiple-model-calls.jsonl`](./agent-telemetry/v1/multiple-model-calls.jsonl) | Two tool calls and three model calls, with their usage |
 | [`model-retry.jsonl`](./agent-telemetry/v1/model-retry.jsonl) | A model call that failed because the context was too long, and the call that replaced it |
 | [`failed-tool.jsonl`](./agent-telemetry/v1/failed-tool.jsonl) | A tool that raised, logged as failed, and an MCP tool that answered with an error, logged as completed |
+| [`handoff.jsonl`](./agent-telemetry/v1/handoff.jsonl) | Work sent to another Agent twice, as a Message it answered and as a Task it accepted |
+| [`failed-handoff.jsonl`](./agent-telemetry/v1/failed-handoff.jsonl) | A send the platform refused, and one whose answer was lost |
 | [`cancellation.jsonl`](./agent-telemetry/v1/cancellation.jsonl) | A turn stopped while the model was replying |

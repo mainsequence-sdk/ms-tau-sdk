@@ -7,9 +7,17 @@
   [Agent telemetry contract](docs/reference/agent-telemetry.md) defines each event and field, how
   the lines relate, what the times and token counts measure and leave out, which fields are safe
   for monitoring, and which changes need a new version. It has example events for a direct chat, a
-  dispatched Task, several model calls, a model retry, a failed tool and a cancellation, and the
-  test suite holds real turns to it. No other field changed
+  dispatched Task, several model calls, a model retry, a failed tool, handoffs and a cancellation,
+  and the test suite holds real turns to it
   ([#165](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/165)).
+- **Work sent to another Agent is logged as a handoff.** Each `a2a.send_message` call now writes
+  `agent.handoff.started` and then `agent.handoff.completed` or `.failed`, beside its tool call's
+  lines, and a turn's `handoffs` counts them. It was always 0. The lines name both Agents and both
+  sessions, and the Task if there is one, and an id that is not known is null. A send the platform
+  refuses is a failed handoff with the platform's `error_code`. One whose answer was lost says
+  `handoff_outcome: "unknown"`, because the work may have arrived. The handoff's span is a child of
+  the tool call's, and the send's request to the platform now names it as its parent
+  ([#166](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/166)).
 - **Corrected: Tau works out some token counts.** The 3.0.12 documentation said that no count is
   worked out from the others. The SDK works none out, but Tau subtracts cache reads and writes from
   the input for some providers and adds up the total for some. The numbers did not change.

@@ -20,6 +20,7 @@ from ms_tau_sdk.tools.mcp_connection import (
     MCPToolPolicy,
     create_mcp_connection_tools,
     mcp_resource_tool_name,
+    mcp_tool_name,
 )
 
 _PREFIX = "mainsequence"
@@ -32,6 +33,8 @@ CALLER_SESSION_PROOF_META_KEY = "mainsequence.ai/caller-session-proof/v1"
 # Agent's own, and the tool decides what it may do.
 DELEGATION_META_KEY = "mainsequence.ai/delegation/v1"
 A2A_SEND_TOOL = "a2a.send_message"
+# The name the model calls it by, which is the one Tau's events carry.
+A2A_SEND_TAU_TOOL = mcp_tool_name(_PREFIX, A2A_SEND_TOOL)
 # These operations return credentials for direct-runtime clients. Tau never calls them for
 # the model: agent-to-agent turns use a2a.send_message, so the credential stays out of model
 # content, tool details, events, and persisted history.
@@ -135,15 +138,27 @@ def _check_arguments(
         raise ValueError("completion_policy is not valid for Message response_kind")
 
 
-def mainsequence_mcp_policy(*, session_uid: str | None = None) -> MCPToolPolicy:
+def mainsequence_mcp_policy(
+    *,
+    session_uid: str | None = None,
+    unanswered_sends: set[str] | None = None,
+) -> MCPToolPolicy:
     """The platform connection's policy: hidden tools, A2A rules, and the private envelope.
 
     ``session_uid`` is the hosted session whose turns call the tools: every call names it, and
     carries the delegation while the turn serves a person. In local mode it is None, the calls
     carry no private metadata, and A2A Tasks are polled.
+
+    ``unanswered_sends`` collects the tool call id of each A2A send that raised after it was passed
+    on, so that its handoff is not reported as one that certainly failed.
     """
 
     local_user_semantics = session_uid is None
+
+    def on_unanswered(canonical_name: str, tool_call_id: str) -> None:
+        if canonical_name == A2A_SEND_TOOL and unanswered_sends is not None:
+            unanswered_sends.add(tool_call_id)
+
     return MCPToolPolicy(
         prefix=_PREFIX,
         display_name=_DISPLAY_NAME,
@@ -160,6 +175,7 @@ def mainsequence_mcp_policy(*, session_uid: str | None = None) -> MCPToolPolicy:
         private_meta=(
             (lambda _tool: _turn_envelope(session_uid)) if session_uid is not None else None
         ),
+        on_unanswered=on_unanswered,
         resource_tool_description="Read one advertised Main Sequence platform resource from MCP.",
     )
 
@@ -168,8 +184,12 @@ def create_mainsequence_mcp_tools(
     client: MCPConnection,
     *,
     session_uid: str | None = None,
+    unanswered_sends: set[str] | None = None,
 ) -> list[AgentTool]:
-    return create_mcp_connection_tools(client, mainsequence_mcp_policy(session_uid=session_uid))
+    return create_mcp_connection_tools(
+        client,
+        mainsequence_mcp_policy(session_uid=session_uid, unanswered_sends=unanswered_sends),
+    )
 
 
 def mainsequence_mcp_resource_prompt(

@@ -5,7 +5,7 @@ Date: 2026-11-26
 
 Status: Accepted on 2026-11-26, by the owner's instruction to implement it. Implemented in the SDK
 on 2026-11-26 for 3.0.4, with the changes that [Implementation](#implementation) records, and
-amended on 2026-11-27 for 3.0.5.
+amended on 2026-11-27 for 3.0.5 and on 2027-01-01 for 3.0.13.
 
 Related: ADR 0013 (failure observability), ADR 0014 (attempt-to-turn
 correlation), ADR 0027 (hydrate endpoints carry no context), ADR 0028 (session
@@ -183,6 +183,19 @@ The owner approved both changes ("Fix all").
    - **A model provider's HTTP failure that Tau reports.** Its `dependency.call.failed` line
      already had `dependency_name` `tau-ai`, the library that reports the failure, and keeps it.
      It now gets its own span id under the turn, for the same reason.
+
+### Amendment of 2027-01-01, for 3.0.13
+
+8. **A handoff's span is its send's.** Nothing wrote a handoff line: the runtime waited for handoff
+   events that Tau does not have. A handoff is now an `a2a.send_message` tool call
+   ([#166](https://github.com/mainsequence-sdk/ms-tau-sdk/issues/166)). Its span is a child of the
+   tool call's span, no longer of the turn's, and it is the current span while the send runs, so the
+   send's request to the platform names the handoff as its parent. This replaces what item 3 says of
+   handoffs. Its reasons no longer hold: runtime code does run inside a handoff, and two handoffs of
+   a turn do not overlap, because Tau runs a turn's tool calls one at a time. As the turn's child,
+   the handoff would be the tool call's sibling over the same stretch of time, and empty, with the
+   send hanging from the tool call: the shape item 6 removed for the launcher's span. A send writes
+   its handoff's lines beside its tool call's, which do not change.
 
 The span table, with each span's terminal line and each dependency's fields, is in the runtime
 contract's [Distributed tracing](../reference/runtime-contract.md#distributed-tracing) section.

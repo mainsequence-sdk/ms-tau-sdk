@@ -232,7 +232,7 @@ from the runtime logs by its trace id.
 | Turn (`turn_uid`) | `agent.turn.completed`, `.failed` or `.cancelled` | The run |
 | Model call, one span per attempt (`model_call_uid`) | `agent.model.completed` or `.failed` | The turn |
 | Tool call (`tool_call_uid`) | `agent.tool.completed` or `.failed` | The turn |
-| Handoff (`handoff_uid`), [not written today](./agent-telemetry.md#handoffs) | `agent.handoff.completed` or `.failed` | The turn |
+| Handoff, one for each A2A send (`handoff_uid`) | `agent.handoff.completed` or `.failed` | The tool call that sends |
 | Platform, application or hydrate endpoint call, one span per attempt | `dependency.call.completed` or `.failed` | The span it is made in |
 
 - **Under the platform's launcher.** A hosted Agent is served by the platform's launcher, which
@@ -245,8 +245,8 @@ from the runtime logs by its trace id.
   flag `01`, and its line says `trace_sampled: true`. A caller's sampled flag, and its
   `tracestate`, are sent on as they arrived.
 - **Calls name the span they are made in.** A platform or application call names its own span. A
-  call a tool makes through the Main Sequence MCP tools, A2A sends included, names the tool call's
-  span. Model providers, the model relay, a custom provider credential hydrate endpoint
+  call a tool makes through the Main Sequence MCP tools names the tool call's span, and an A2A send
+  names its handoff's. Model providers, the model relay, a custom provider credential hydrate endpoint
   ([ADR 0027](../adrs/0027-custom-provider-credential-hydrate-endpoints.md)) and lease renewals
   are sent no `traceparent` and no `baggage`, so their spans are recorded only by their own lines.
   Hydration by the platform itself is a platform call like any other.
