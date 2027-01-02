@@ -39,6 +39,12 @@ may add backward-compatible settings, APIs, routes, or behavior. Patch releases 
 fixes. Every release records relevant changes in the changelog and passes the same distribution,
 consumer, project-configuration, and protocol contracts.
 
+## Agent lifecycle log lines
+
+The `agent.*` log lines have a version of their own, `event_schema_version`, which is not the SDK's
+version. The [Agent telemetry contract](./agent-telemetry.md#what-can-change) says what may change
+within a version and what needs a new one.
+
 ## Requester and MCP availability
 
 Acting for a person depends on the Agent's administrator configuration and on the person's own

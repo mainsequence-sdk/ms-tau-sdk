@@ -9,6 +9,7 @@ runtime names on the calls it makes. Model calls, hydration and lease renewals c
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -409,8 +410,11 @@ def test_model_tool_and_handoff_calls_are_spans_of_the_turn():
                 )
             )
             after_tool = outbound_headers()
-            observer.observe(TauRuntimeEvent(type="handoff_started", data={"handoff_uid": "h-1"}))
-            observer.observe(TauRuntimeEvent(type="handoff_completed", data={"handoff_uid": "h-1"}))
+            send = {"toolCallId": "tool-2", "toolName": "mainsequence__a2a_send_message"}
+            observer.observe(TauRuntimeEvent(type="tool_execution_start", data=send))
+            during_send = outbound_headers()
+            observer.observe(TauRuntimeEvent(type="tool_execution_end", data=send))
+            after_send = outbound_headers()
             observer.close()
 
     by_event: dict[str, list[dict[str, Any]]] = {}
@@ -424,8 +428,6 @@ def test_model_tool_and_handoff_calls_are_spans_of_the_turn():
         "agent.model.completed",
         "agent.tool.started",
         "agent.tool.completed",
-        "agent.handoff.started",
-        "agent.handoff.completed",
     ):
         for line in by_event[name]:
             assert line["parent_span_id"] == turn_id
@@ -444,11 +446,15 @@ def test_model_tool_and_handoff_calls_are_spans_of_the_turn():
     assert completed["duration_ms"] == completed["model_duration_ms"]
     tool_span = by_event["agent.tool.completed"][0]["span_id"]
     assert by_event["agent.tool.started"][0]["span_id"] == tool_span
-    assert (
-        by_event["agent.handoff.started"][0]["span_id"]
-        == (by_event["agent.handoff.completed"][0]["span_id"])
-    )
     assert len({span for _kind, span in spans}) == 4
+    # A send's handoff is a span inside its tool call's, and the one its request names.
+    [started] = by_event["agent.handoff.started"]
+    [ended] = by_event["agent.handoff.failed"]
+    assert started["span_id"] == ended["span_id"] == _parent(during_send)[1]
+    assert started["span_id"] not in {span for _kind, span in spans}
+    assert started["parent_span_id"] == by_event["agent.tool.completed"][1]["span_id"]
+    assert started["parent_span_id"] == ended["parent_span_id"]
+    assert _parent(after_send)[1] == turn_id
     # A model call names no parent; a tool's calls name the tool; its log lines are in its span.
     assert _parent(during_model)[1] == turn_id
     assert _parent(during_tool)[1] == tool_span
@@ -456,18 +462,23 @@ def test_model_tool_and_handoff_calls_are_spans_of_the_turn():
     assert _parent(after_tool)[1] == turn_id
 
 
-def test_a_tool_call_that_never_ends_leaves_the_turn_when_the_turn_ends():
+@pytest.mark.parametrize("tool", ["lookup", "mainsequence__a2a_send_message"])
+def test_a_tool_call_that_never_ends_leaves_the_turn_when_the_turn_ends(tool):
     with _in_request_span(), span_scope(TRACE_ID, REQUEST_SPAN_ID):
         observer = TauTurnObserver(provider="openai", model="controlled-model")
         observer.observe(
             TauRuntimeEvent(
-                type="tool_execution_start", data={"toolCallId": "tool-1", "toolName": "lookup"}
+                type="tool_execution_start", data={"toolCallId": "tool-1", "toolName": tool}
             )
         )
         assert _parent(outbound_headers())[1] != REQUEST_SPAN_ID
         observer.close()
         observer.close()
 
+        assert _parent(outbound_headers())[1] == REQUEST_SPAN_ID
+        # A span left open would be closed when it is collected, and bring back the one around it.
+        del observer
+        gc.collect()
         assert _parent(outbound_headers())[1] == REQUEST_SPAN_ID
         assert structlog.contextvars.get_contextvars()["span_id"] == REQUEST_SPAN_ID
 

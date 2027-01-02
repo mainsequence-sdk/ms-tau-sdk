@@ -1231,6 +1231,7 @@ class SessionRuntimeManager:
                 tools.append(create_skill_read_tool(cwd=cwd, skills=lambda: coding_session.skills))
             else:
                 tools.extend(create_coding_tools(cwd=cwd))
+            unanswered_sends: set[str] = set()
             if mcp_client is not None:
                 # A hosted call names this session, and carries the delegation while the turn
                 # serves a person; both come from the turn's binding when the call is made.
@@ -1238,6 +1239,7 @@ class SessionRuntimeManager:
                     create_mainsequence_mcp_tools(
                         mcp_client,
                         session_uid=None if self.settings.local_mode else session_uid,
+                        unanswered_sends=unanswered_sends,
                     )
                 )
             if self.settings.local_mode:
@@ -1361,6 +1363,7 @@ class SessionRuntimeManager:
                 agent_uid=session.agent_uid,
                 subowner=session.subowner,
                 mcp_client=mcp_client,
+                unanswered_sends=unanswered_sends,
                 runtime_config_sha256=str(session_extra.get("runtime_config_sha256", "")),
                 provider_control_schema=bootstrap.provider_control.schema_version,
                 catalog_digest=bootstrap.provider_control.catalog_digest,
@@ -1787,6 +1790,9 @@ class SessionRuntimeManager:
         observer = TauTurnObserver(
             provider=runtime.provider_name,
             model=runtime.model,
+            agent_uid=runtime.agent_uid,
+            session_uid=session_uid,
+            unanswered_sends=runtime.unanswered_sends,
         )
         logger.info(
             "agent.run.started",

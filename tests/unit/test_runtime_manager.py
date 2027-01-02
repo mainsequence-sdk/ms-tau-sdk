@@ -551,8 +551,15 @@ async def test_cold_load_uses_one_bootstrap_and_reuses_process_mcp(tmp_path):
         coding_session.apply_startup_model_override.assert_awaited_once_with("test-model")
     # Each session's tools build their private envelope from the turn when a call is made.
     assert create_mcp_tools.call_args_list == [
-        ((mcp_client,), {"session_uid": session_uid}) for session_uid in ("session-1", "session-2")
+        ((mcp_client,), {"session_uid": session_uid, "unanswered_sends": set()})
+        for session_uid in ("session-1", "session-2")
     ]
+    # What a session's tools collect is what its own runtime's turns read.
+    assert [
+        call.kwargs["unanswered_sends"] is runtime.unanswered_sends
+        for call, runtime in zip(create_mcp_tools.call_args_list, (first, second), strict=True)
+    ] == [True, True]
+    assert first.unanswered_sends is not second.unanswered_sends
     assert first.storage.next_sequence == 0
     assert second.storage.next_sequence == 0
 

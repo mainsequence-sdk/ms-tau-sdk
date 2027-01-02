@@ -37,6 +37,9 @@ class ActiveSessionRuntime:
     # load (ADR 0028). Stamped into each turn's provenance; never read for admission here.
     subowner: SessionSubowner | None = None
     mcp_client: MainSequenceMCPClient | None = None
+    # The tool call ids of A2A sends that raised after they were passed on, until the turn's
+    # observer reads them.
+    unanswered_sends: set[str] = field(default_factory=set)
     lease_renew_task: asyncio.Task[None] | None = None
     persistence_task: asyncio.Task[object] | None = None
     pending_snapshot_commit: TauTurnCommit | None = None

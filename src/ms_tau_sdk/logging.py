@@ -97,6 +97,32 @@ PLATFORM_EVENT_PREFIXES = (
     "agent.",
     "dependency.call.",
 )
+# The version of the contract the Agent lifecycle lines follow, on each of them as
+# ``event_schema_version``: docs/reference/agent-telemetry.md defines the lines and says which
+# changes need a new version.
+AGENT_EVENT_SCHEMA_VERSION = 1
+AGENT_LIFECYCLE_EVENTS = frozenset(
+    {
+        "agent.run.accepted",
+        "agent.run.started",
+        "agent.run.completed",
+        "agent.run.failed",
+        "agent.run.cancelled",
+        "agent.turn.started",
+        "agent.turn.completed",
+        "agent.turn.failed",
+        "agent.turn.cancelled",
+        "agent.model.started",
+        "agent.model.completed",
+        "agent.model.failed",
+        "agent.tool.started",
+        "agent.tool.completed",
+        "agent.tool.failed",
+        "agent.handoff.started",
+        "agent.handoff.completed",
+        "agent.handoff.failed",
+    }
+)
 
 ENVIRONMENT_CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "organization_uid": ("MAINSEQUENCE_ORGANIZATION_UID", "ORGANIZATION_UID"),
@@ -336,6 +362,8 @@ def _add_event_envelope(
     event_dict.pop("project_environment_uid", None)
     event_dict.setdefault("event_id", str(uuid.uuid4()))
     event_dict.setdefault("message", str(event_dict.get("event") or ""))
+    if str(event_dict.get("event") or "") in AGENT_LIFECYCLE_EVENTS:
+        event_dict["event_schema_version"] = AGENT_EVENT_SCHEMA_VERSION
     environment_context = _environment_context()
     for key, value in environment_context.items():
         if key != "organization_environment_uid":

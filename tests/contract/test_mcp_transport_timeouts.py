@@ -242,6 +242,40 @@ async def test_a_platform_tool_waits_for_the_limit_the_platform_declares_not_the
         await client.aclose()
 
 
+async def test_a_send_that_raises_after_it_was_passed_on_is_collected_as_unanswered(
+    http_mcp_server,
+):
+    http_mcp_server.declared_tools["a2a.send_message"] = {TIMEOUT_META_KEY: 0.1}
+    client = await _connect(http_mcp_server)
+    unanswered: set[str] = set()
+    tools = {
+        tool.name: tool
+        for tool in create_mainsequence_mcp_tools(client, unanswered_sends=unanswered)
+    }
+    send = tools["mainsequence__a2a_send_message"]
+    late = {"uid": "late", "delay": 5, "transport": "headers"}
+    try:
+        async with asyncio.timeout(2):
+            with pytest.raises(ValueError, match="response_kind"):
+                await send.execute("never-sent", late)
+            assert http_mcp_server.calls == []
+            # Another tool's time limit is no handoff's.
+            for name, call_id, arguments in (
+                ("example_write", "other", {"uid": "other", "delay": 5}),
+                ("a2a_send_message", "timed-out", {**late, "response_kind": "message"}),
+            ):
+                with pytest.raises(MCPError) as error:
+                    await tools[f"mainsequence__{name}"].execute(call_id, arguments)
+                assert error.value.code == types.REQUEST_TIMEOUT
+                await http_mcp_server.disconnected[arguments["uid"]].wait()
+            answered = {"uid": "next", "response_kind": "message"}
+            await send.execute("answered", answered)
+        assert unanswered == {"timed-out"}
+    finally:
+        async with asyncio.timeout(1):
+            await client.aclose()
+
+
 async def test_standalone_platform_calls_can_outlive_the_configured_turn_limit(http_mcp_server):
     client = await _connect(http_mcp_server)
     try:
