@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.13 — 2027-01-02
 
 - **The Agent's log lines have a versioned contract.** Every `agent.*` lifecycle line now carries
   `event_schema_version`, which is `1`. The new
