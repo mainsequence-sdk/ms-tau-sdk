@@ -664,7 +664,7 @@ wheels = [
 
 [[package]]
 name = "ms-tau-sdk"
-version = "3.0.13"
+version = "3.0.14"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
